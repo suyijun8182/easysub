@@ -16,10 +16,21 @@ from app.models import ExchangeRate
 
 def fetch_rates(base: str | None = None) -> dict[str, float]:
     base = (base or settings.exchange_api_base or "USD").upper()
-    url = f"{settings.exchange_api_url.rstrip('/')}/{base}"
     params = {}
     if settings.exchange_api_key:
         params["access_key"] = settings.exchange_api_key
+    try:
+        return _fetch(settings.exchange_api_url, base, params)
+    except Exception:
+        fallback = settings.exchange_api_fallback_url
+        if not fallback or fallback.rstrip("/") == settings.exchange_api_url.rstrip("/"):
+            raise
+        # 主接口失败时尝试备用地址（不带 key）
+        return _fetch(fallback, base, {})
+
+
+def _fetch(base_url: str, base: str, params: dict) -> dict[str, float]:
+    url = f"{base_url.rstrip('/')}/{base}"
     resp = httpx.get(url, params=params, timeout=20)
     resp.raise_for_status()
     data = resp.json()
