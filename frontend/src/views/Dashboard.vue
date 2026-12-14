@@ -55,13 +55,9 @@
 
       <!-- 支出概况：一条横向读数，而非四张同质卡片 -->
       <section class="card figures">
-        <div class="fig">
-          <span class="fig-l">{{ t('dashboard.monthSpend') }}</span>
-          <span class="fig-v num">{{ money(data.month_spend) }}</span>
-        </div>
-        <div class="fig">
-          <span class="fig-l">{{ t('dashboard.yearSpend') }}</span>
-          <span class="fig-v num">{{ money(data.year_spend) }}</span>
+        <div v-for="fig in spendFigures" :key="fig.label" class="fig">
+          <span class="fig-l">{{ fig.label }}</span>
+          <span class="fig-v num"><span class="fig-currency">{{ fig.currency }}</span> <span>{{ fig.amount }}</span></span>
         </div>
         <div class="fig">
           <span class="fig-l">{{ t('dashboard.active') }}</span>
@@ -94,19 +90,21 @@
           </div>
           <div v-if="!upcoming.length" class="empty sm"><span v-html="icon('check')"></span><p>{{ t('dashboard.none') }}</p></div>
           <ul class="due-list">
-            <li v-for="(s, i) in upcoming" :key="s.id" class="due" :class="'is-' + statusOf(s)">
-              <SubIcon :icon="s.icon" :name="s.name" :size="34" />
-              <div class="due-main">
-                <div class="due-top">
-                  <span class="due-name">{{ s.name }}</span>
-                  <span class="due-amt num">{{ amtText(s) }}</span>
+            <li v-for="(s, i) in upcoming" :key="s.id">
+              <router-link :to="editLink(s)" class="due" :class="'is-' + statusOf(s)" :title="rowTitle(s)">
+                <SubIcon :icon="s.icon" :name="s.name" :size="34" />
+                <div class="due-main">
+                  <div class="due-top">
+                    <span class="due-name">{{ s.name }}</span>
+                    <span class="due-amt num">{{ amtText(s) }}</span>
+                  </div>
+                  <div class="due-meta">
+                    <span class="due-when" :class="statusOf(s)">{{ dueText(s) }}</span>
+                    <span class="muted num">{{ s.next_renewal_date }}</span>
+                  </div>
+                  <div v-bind="lifeAttrs(s, i)"><i :style="lifeBar(s).fill"></i></div>
                 </div>
-                <div class="due-meta">
-                  <span class="due-when" :class="statusOf(s)">{{ dueText(s) }}</span>
-                  <span class="muted num">{{ s.next_renewal_date }}</span>
-                </div>
-                <div v-bind="lifeAttrs(s, i)"><i :style="lifeBar(s).fill"></i></div>
-              </div>
+              </router-link>
             </li>
           </ul>
         </section>
@@ -118,13 +116,17 @@
             <router-link to="/reports" class="more">{{ t('nav.reports') }}<span v-html="icon('chevron')"></span></router-link>
           </div>
           <div v-if="breakdown.length" class="donut-wrap">
-            <div v-if="!androidPreview || breakdown.length <= 4" class="donut" :style="donutStyle" role="img" :aria-label="t('dashboard.byCategory')">
-              <div class="donut-hole"><span class="num">{{ breakdown.length }}</span></div>
+            <div v-if="!androidPreview || breakdown.length <= 4" class="donut" :style="donutStyle" role="img"
+                 :aria-label="`${t('dashboard.byCategory')} · ${breakdown.length} ${categoryLabel}`">
+              <div class="donut-hole">
+                <span class="num">{{ breakdown.length }}</span>
+                <span class="donut-label">{{ categoryLabel }}</span>
+              </div>
             </div>
             <ul v-if="!androidPreview || breakdown.length <= 4" class="legend">
               <li v-for="(b, i) in breakdown.slice(0, 7)" :key="b.category">
                 <span class="sw" :style="{ background: color(i) }"></span>
-                <span class="lg-n">{{ b.category }}</span>
+                <span class="lg-n" :title="b.category">{{ b.category }}</span>
                 <span class="num muted">{{ b.percent }}%</span>
               </li>
             </ul>
@@ -143,12 +145,16 @@
               <span class="cc-name"><span class="cc-ico" v-if="g.icon"><span v-if="androidPreview && categoryIconName(g.icon)" class="category-bitmap" v-html="icon(categoryIconName(g.icon))"></span><template v-else>{{ g.icon }}</template></span>{{ g.name }}</span>
               <span class="tag num">{{ g.items.length }}</span>
             </div>
-            <router-link v-for="s in g.items" :key="s.id" to="/subscriptions" class="cc-item">
+            <router-link v-for="s in visibleItems(g)" :key="s.id" :to="editLink(s)" class="cc-item" :title="rowTitle(s)">
               <span class="dot" :class="statusOf(s)"></span>
               <SubIcon :icon="s.icon" :name="s.name" :size="22" />
               <span class="cc-n">{{ s.name }}</span>
               <span class="cc-d num" :class="statusOf(s)">{{ s.next_renewal_date ? dueShort(s) : t('dashboard.oneTimeShort') }}</span>
             </router-link>
+            <button v-if="g.items.length > CATEGORY_LIMIT" type="button" class="btn ghost cc-toggle"
+                    :aria-expanded="!!expanded[g.key]" @click="expanded[g.key] = !expanded[g.key]">
+              {{ expanded[g.key] ? t('dashboard.collapse') : t('dashboard.expandAll', { n: g.items.length }) }}
+            </button>
           </div>
         </div>
       </section>
@@ -171,7 +177,7 @@
 </template>
 
 <script setup>
-import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, inject, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import api from '../api'
 import { useAuth } from '../stores/auth'
@@ -179,10 +185,10 @@ import { icon } from '../icons'
 import { categoryIconName } from '../android-preview/bitmap-renderer.js'
 import { upcomingRenewals } from '../android-preview/renewal-desk.js'
 import MobileTimeline from '../android-preview/MobileTimeline.vue'
-import { daysLeft, lifeBar, statusOf } from '../lifeline'
+import { daysLeft, elapsed, lifeBar, statusOf } from '../lifeline'
 import SubIcon from '../components/SubIcon.vue'
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const auth = useAuth()
 const androidPreview = inject('preview', null)
 const previewRevision = inject('previewRevision', null)
@@ -209,6 +215,13 @@ function money(v) {
   const cur = auth.user?.base_currency || 'CNY'
   return `${cur} ${Number(v || 0).toFixed(2)}`
 }
+const spendFigures = computed(() => [
+  { label: t('dashboard.monthSpend'), value: data.value.month_spend },
+  { label: t('dashboard.yearSpend'), value: data.value.year_spend }
+].map(({ label, value }) => {
+  const [currency, amount] = money(value).split(' ')
+  return { label, currency, amount }
+}))
 function dueText(s) {
   const d = daysLeft(s)
   if (d === null) return ''
@@ -218,17 +231,21 @@ function dueText(s) {
 function dueShort(s) {
   const d = daysLeft(s)
   if (d === null) return ''
-  return d < 0 ? t('dashboard.overdueDays', { n: -d }) : d === 0 ? t('dashboard.today') : `${d}d`
+  return d < 0 ? t('dashboard.overdueDays', { n: -d }) : d === 0 ? t('dashboard.today') : t('dashboard.daysShort', { n: d })
 }
 // 订阅列表接口不一定带折算金额，缺失时显示原币金额
 function amtText(s) {
   if (s.amount_in_base != null) return money(s.amount_in_base)
   return `${s.currency || ''} ${Number(s.amount || 0).toFixed(2)}`
 }
+function editLink(s) { return { path: '/subscriptions', query: { edit: s.id } } }
+function rowTitle(s) { return `${s.next_renewal_date || t('dashboard.oneTimeShort')} · ${amtText(s)}` }
 function chipTitle(s) { return `${s.name} · ${s.next_renewal_date} · ${dueText(s)}` }
 function lifeAttrs(s, i) {
   const b = lifeBar(s, i)
-  return { class: b.cls, style: b.style }
+  const percent = Math.round(elapsed(s) * 100)
+  const label = t('dashboard.cycleElapsed', { n: percent })
+  return { class: b.cls, style: b.style, role: 'progressbar', 'aria-valuenow': percent, 'aria-label': label, title: label }
 }
 
 const recurring = computed(() => allSubs.value.filter((s) => s.billing_type === 'recurring' && s.next_renewal_date))
@@ -286,6 +303,12 @@ const ticks = computed(() => {
   return out
 })
 
+const CATEGORY_LIMIT = 6
+const expanded = reactive({})
+function visibleItems(g) {
+  return expanded[g.key] ? g.items : g.items.slice(0, CATEGORY_LIMIT)
+}
+
 const catGroups = computed(() => {
   const byCat = {}
   for (const s of allSubs.value) {
@@ -317,6 +340,12 @@ const catGroups = computed(() => {
   })
 })
 
+const categoryLabel = computed(() => {
+  const form = new Intl.PluralRules(locale.value).select(breakdown.value.length)
+  if (form === 'one') return t('dashboard.categoryCountOne')
+  if (form === 'few') return t('dashboard.categoryCountFew')
+  return t('dashboard.categoryCount')
+})
 const donutStyle = computed(() => {
   if (!breakdown.value.length) return { background: 'var(--border)' }
   let acc = 0
@@ -400,7 +429,9 @@ onBeforeUnmount(() => window.removeEventListener('resize', measure))
 .fig { padding: 18px 20px; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .fig + .fig { border-left: 1px solid var(--border); }
 .fig-l { font-size: 13px; color: var(--text-soft); }
-.fig-v { font-size: 24px; font-weight: 650; letter-spacing: -.02em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fig-v { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 6px; overflow-wrap: anywhere;
+  font-size: 24px; font-weight: 650; letter-spacing: -.02em; }
+.fig-currency { font-size: 14px; font-weight: 550; color: var(--text-soft); }
 .fig.alarm .fig-v { color: var(--late); }
 .budget { grid-column: 1 / -1; border-top: 1px solid var(--border); padding: 14px 20px 16px; }
 .bd-h { display: flex; justify-content: space-between; gap: 12px; font-size: 14px; margin-bottom: 8px; }
@@ -416,8 +447,8 @@ onBeforeUnmount(() => window.removeEventListener('resize', measure))
 .sec-h h3 { margin: 0; }
 
 .due-list { list-style: none; margin: 0; padding: 0; }
-.due { display: flex; gap: 12px; align-items: center; padding: 11px 0; border-bottom: 1px solid var(--border); }
-.due:last-child { border-bottom: 0; padding-bottom: 2px; }
+.due { display: flex; gap: 12px; align-items: center; padding: 11px 0; border-bottom: 1px solid var(--border); text-decoration: none; }
+.due-list li:last-child .due { border-bottom: 0; padding-bottom: 2px; }
 .due-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
 .due-top, .due-meta { display: flex; justify-content: space-between; gap: 10px; align-items: baseline; }
 .due-name { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -432,14 +463,18 @@ onBeforeUnmount(() => window.removeEventListener('resize', measure))
 .empty.sm span { display: inline-flex; width: 28px; height: 28px; color: var(--text-faint); }
 .empty.sm p { margin: 6px 0 0; font-size: 14px; }
 
-.donut-wrap { display: flex; align-items: center; gap: 22px; margin-top: 12px; }
-.donut { width: 132px; height: 132px; border-radius: 50%; flex-shrink: 0; display: flex; align-items: center; justify-content: center; }
-.donut-hole { width: 84px; height: 84px; border-radius: 50%; background: var(--surface); display: flex; align-items: center;
+.donut-wrap { display: flex; align-items: center; gap: 14px; margin-top: 12px; }
+.donut { width: clamp(100px, 35%, 132px); aspect-ratio: 1; border-radius: 50%; flex-shrink: 0; display: flex; align-items: center; justify-content: center; }
+.donut-hole { width: max(70px, 64%); aspect-ratio: 1; border-radius: 50%; background: var(--surface); display: flex; flex-direction: column; align-items: center;
   justify-content: center; font-size: 22px; font-weight: 650; }
+.donut-label { font-size: 11px; font-weight: 500; color: var(--text-soft); }
 .legend { list-style: none; margin: 0; padding: 0; flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
 .legend li { display: flex; align-items: center; gap: 9px; font-size: 13.5px; }
+.legend .num { flex-shrink: 0; text-align: right; white-space: nowrap; }
 .sw { width: 10px; height: 10px; border-radius: 3px; flex-shrink: 0; }
-.lg-n { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lg-n { flex: 1; min-width: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+  overflow: hidden; overflow-wrap: anywhere; }
+.android-preview .lg-n { display: block; }
 
 /* ---------- 分类总览 ---------- */
 .cat-cols { align-items: start; display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 12px; }
@@ -449,6 +484,7 @@ onBeforeUnmount(() => window.removeEventListener('resize', measure))
 .cc-item { display: flex; align-items: center; gap: 8px; padding: 6px 4px; min-height: 36px; border-radius: 8px;
   font-size: 13.5px; color: var(--text); text-decoration: none; transition: background-color .12s; }
 .cc-item:hover { background: var(--surface); }
+.cc-toggle { width: 100%; min-height: 44px; margin-top: 4px; font-size: 13px; }
 .cc-n { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .cc-d { font-size: 12px; color: var(--text-soft); white-space: nowrap; }
 .cc-d.soon { color: var(--soon); font-weight: 600; }
@@ -470,13 +506,12 @@ onBeforeUnmount(() => window.removeEventListener('resize', measure))
   .hz-body { flex-direction: column; gap: 10px; }
   .hz-late { width: auto; align-self: stretch; flex-direction: row; align-items: center; margin-bottom: 0; }
   .hz-track { flex: none; margin: 0 20px; }
-  .figures { grid-template-columns: 1fr 1fr; }
+  .figures { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .fig { padding: 14px 16px; }
   .fig:nth-child(3) { border-left: 0; }
   .fig:nth-child(n+3) { border-top: 1px solid var(--border); }
   .fig-v { font-size: 20px; }
   .budget { padding: 12px 16px 14px; }
-  .donut { width: 112px; height: 112px; }
-  .donut-hole { width: 70px; height: 70px; }
+  .donut { max-width: 112px; }
 }
 </style>

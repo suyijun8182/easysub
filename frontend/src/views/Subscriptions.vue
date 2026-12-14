@@ -1095,7 +1095,7 @@ async function loadFormOptions() {
 onMounted(async () => {
   const list = load()
   loadFormOptions()
-  if (await list && androidPreview && !pageRequest.signal.aborted) {
+  if (await list && (androidPreview || route.query.edit) && !pageRequest.signal.aborted) {
     const target = subs.value.find(s => s.id === Number(route.query.edit || route.query.renew || route.query.delete))
     if (target && route.query.edit) openEdit(target)
     else if (target && route.query.renew) askRenew(target)
