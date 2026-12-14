@@ -10,7 +10,12 @@ Self-hosted subscription / renewal manager with **14 notification channels**, so
 - **Changelog / 更新日志**: https://github.com/suyijun8182/easysub/blob/main/CHANGELOG.md
 - **Live demo / 在线体验**: https://easysub.vviip.dpdns.org:8443/ （`guest` / `guest123`）
 
-## 🆕 v2.1.2
+## 🆕 v2.1.3
+
+- **Clearer dashboard**: amounts are no longer cut off, category names show in full, long categories collapse behind "Show all", and clicking a subscription opens its editor.
+  **仪表盘更清楚**：金额不再被截断，分类名称完整显示，长分类可展开收起，点订阅直接编辑。
+
+## v2.1.2
 
 - **Faster Subscriptions page**: the list loads first and the icon library only when needed; a failed icon library no longer hides your subscriptions (thanks @leon4z).
   **「订阅管理」打开更快**，图标库按需加载，加载失败也不影响订阅列表。
