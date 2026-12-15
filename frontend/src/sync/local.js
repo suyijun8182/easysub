@@ -3,7 +3,8 @@ import { createTransport, serverUrl } from './transport.js'
 const kinds = { categories: 'categories', 'payment-methods': 'payment_methods', bundles: 'bundles', currencies: 'currencies', subscriptions: 'subscriptions' }
 const relations = { category_id: 'categories', payment_method_id: 'payment-methods', bundle_id: 'bundles' }
 const clone = value => structuredClone(value)
-const RATES_URL = 'https://open.er-api.com/v6/latest/'
+// The second URL is only tried when the first fails; it returns the same JSON shape.
+const RATES_URLS = ['https://open.er-api.com/v6/latest/', 'https://allratestoday.com/api/open/latest/']
 const prefs = ['base_currency', 'monthly_budget', 'notify_settings', 'category_order']
 // hooks.synced receives { server, tokens, epoch, cursor } after each complete sync; hooks.unlinked
 // fires when sync stops being usable. Android uses them to drive its background change check.
@@ -226,14 +227,19 @@ export async function createLocal(store, storage, changed, transportFactory = cr
     refreshRates: ({ maxAgeHours } = {}) => serial(async () => {
       const base = doc.exchangeBase || 'CNY', cached = doc.onlineRates
       if (maxAgeHours && cached?.base === base && Date.now() - Date.parse(cached.updated_at) < maxAgeHours * 3600000) return { refreshed: false, updated: 0 }
-      let body
-      try {
-        const response = await fetchRates(RATES_URL + base, { signal: AbortSignal.timeout(15000), credentials: 'omit' })
-        if (!response.ok) throw new Error('HTTP ' + response.status)
-        body = await response.json()
-      } catch (error) { throw new Error('汇率获取失败，请检查网络后重试（' + error.message + '）') }
-      const rates = Object.fromEntries(Object.entries(body?.rates || {}).map(([code, rate]) => [code.toUpperCase(), Number(rate)]).filter(([, rate]) => Number.isFinite(rate) && rate > 0))
-      if (body?.result !== 'success' || !Object.keys(rates).length) throw new Error('汇率接口没有返回有效数据，请稍后再试')
+      let rates, failure
+      for (const url of RATES_URLS) {
+        let body
+        try {
+          const response = await fetchRates(url + base, { signal: AbortSignal.timeout(15000), credentials: 'omit' })
+          if (!response.ok) throw new Error('HTTP ' + response.status)
+          body = await response.json()
+        } catch (error) { failure = new Error('汇率获取失败，请检查网络后重试（' + error.message + '）'); continue }
+        rates = Object.fromEntries(Object.entries(body?.rates || {}).map(([code, rate]) => [code.toUpperCase(), Number(rate)]).filter(([, rate]) => Number.isFinite(rate) && rate > 0))
+        if (body?.result === 'success' && Object.keys(rates).length) break
+        rates = null; failure = new Error('汇率接口没有返回有效数据，请稍后再试')
+      }
+      if (!rates) throw failure
       doc.onlineRates = { base, updated_at: new Date().toISOString(), rates }
       if (doc.link) project()
       else { const state = clone(store.state); applyOnline(state); store.loadState(state) }
