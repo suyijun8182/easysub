@@ -24,12 +24,6 @@ function repairOutbox(sync) {
     if (!op.base_version) missing.add(op.id)
     return false
   })
-  if (missing.size) sync.inflight = sync.inflight.filter(op => {
-    if (!references(op, missing)) return true
-    const pending = sync.pending[op.id] ??= op
-    if (pending.op_id === op.op_id) pending.op_id = crypto.randomUUID()
-    return false
-  })
   for (const [id, conflict] of Object.entries(sync.conflicts)) {
     if (kinds[conflict.local.kind] || conflict.local.kind === 'preferences') sync.pending[id] ??= clone(conflict.local)
   }
@@ -45,8 +39,16 @@ function repairOutbox(sync) {
     else {
       delete sync.conflicts[op.id]
       repaired.add(op.id)
+      if (conflict && !op.base_version && !op.deleted) missing.add(op.id)
     }
   }
+  // A dependent batch may have gone out after its parent was already rejected.
+  if (missing.size && sync.inflight) sync.inflight = sync.inflight.filter(op => {
+    if (!references(op, missing)) return true
+    const pending = sync.pending[op.id] ??= op
+    if (pending.op_id === op.op_id) pending.op_id = crypto.randomUUID()
+    return false
+  })
   // A rejected category can also block otherwise valid references to it.
   if (!repaired.size) return
   for (const op of Object.values(sync.pending)) {
@@ -190,9 +192,10 @@ export async function createLocal(store, storage, changed, transportFactory = cr
     syncing = true; changed()
     try {
       // Upload local bitmaps before persisting an immutable wire batch.
-      for (const op of Object.values(doc.sync.pending)) if (!op.deleted && /^(data:image\/|\/preview-icons\/)/.test(op.data.icon || '') && !doc.sync.inflight?.some(i => i.id === op.id)) {
+      for (const op of Object.values(doc.sync.pending)) if (!op.deleted && /^(data:image\/|\/preview-icons\/)/.test(op.data.icon || '') && !doc.sync.inflight?.some(i => i.op_id === op.op_id)) {
         const blob = await (await fetch(op.data.icon)).blob(), form = new FormData()
-        form.append('file', blob, 'icon.' + (blob.type.split('/')[1] || 'png'))
+        const extension = blob.type === 'image/svg+xml' ? 'svg' : blob.type.split('/')[1] || 'png'
+        form.append('file', blob, 'icon.' + extension)
         const result = await transport.request('/api/icons/upload', { method: 'POST', body: form })
         op.data.icon = result.url
       }

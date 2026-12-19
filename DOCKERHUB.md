@@ -38,8 +38,11 @@ Self-hosted subscription / renewal manager with **14 notification channels**, so
   **修复月末续费漂移**和时区导致的预览少一天。已经漂移到 28 号的订阅需要手动改回一次。
 - **One-command Linux install without Docker** — see the GitHub README.
   **新增不依赖 Docker 的 Linux 一键安装**，详见 GitHub README。
-- **Android 0.3.2-alpha** (APK on GitHub Releases): the top bar and sync button are no longer hidden under the status bar on some phones.
-  **Android 0.3.2-alpha**：修复部分手机上顶栏和同步按钮被状态栏遮挡。
+
+## Android
+
+- **[Android 0.3.3-alpha](https://github.com/suyijun8182/easysub/blob/main/docs/android-0.3.3.md)** syncs subscription edits and automatically retries stuck changes. Month-end renewals stay on schedule. If a date has already shifted, correct it once by hand. The dashboard shows full amounts and category names, lets you expand or collapse long lists and opens the editor when you tap a subscription. Download the APK from GitHub Releases.
+  **Android 0.3.3-alpha** 编辑订阅后能正常同步，之前因此卡住的修改会自动重试。月底续费会回到原定日期，已偏移的旧订阅请手动改正一次。仪表盘完整显示金额和分类名称，长分类可展开、收起，点订阅就能编辑。可从 GitHub Releases 下载 APK。
 
 ## Quick start / 快速开始（SQLite，推荐）
 

@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { appearance, detailBackTarget, activeTab } from './ui-behavior.js'
+import { createMemoryHistory } from 'vue-router'
+import { appearance, detailBackTarget, activeTab, consumeEditRequest } from './ui-behavior.js'
 import { createPreviewStore } from './store.js'
 import { createLocal } from '../sync/local.js'
 import { validateConnection } from '../sync/validation.js'
@@ -16,6 +17,21 @@ test('persisted local preferences survive restarting the app', async () => {
   assert.deepEqual(appearance(restarted.state.user), { theme: 'dark', locale: 'ru' })
   assert.deepEqual(appearance({ theme: 'auto', locale: 'en' }), { theme: 'auto', locale: 'en' })
   assert.deepEqual(appearance({ theme: 'invalid', locale: 'unknown' }), { theme: 'light', locale: 'zh' })
+})
+test('Back skips an already opened editor but a fresh tap on the same subscription opens it', () => {
+  const history = createMemoryHistory()
+  const edit = '/subscriptions?edit=42'
+  history.push('/dashboard')
+  history.push(edit, { back: '/dashboard' })
+  assert.equal(consumeEditRequest(history, edit), true)
+  history.push('/reports')
+  history.go(-1)
+  assert.equal(history.state.back, '/dashboard')
+  assert.equal(consumeEditRequest(history, edit), false)
+  history.go(-1)
+  assert.equal(history.location, '/dashboard')
+  history.push(edit)
+  assert.equal(consumeEditRequest(history, edit), true)
 })
 test('details opened without app history return to subscriptions, never an external page', () => {
   for (const state of [null, {}, { back: 'https://example.com' }, { back: '//example.com' }, { back: '/subscriptions/1' }]) assert.equal(detailBackTarget(state), '/subscriptions')

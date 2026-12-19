@@ -22,4 +22,9 @@ const local = {
 const wire = { ...fields, currencies: [...fields.currencies, 'rate_base', 'rate_to_base'] }
 const pick = (row, keys) => Object.fromEntries(keys.filter(key => Object.hasOwn(row, key)).map(key => [key, row[key]]))
 export const localEntity = (key, row) => pick(row, local[key])
-export const wireEntity = (kind, row) => pick(row, wire[kind])
+export function wireEntity(kind, row) {
+  const data = pick(row, wire[kind])
+  // 0.3.2 allowed clearing the date. Omit the empty string so the server uses its default.
+  if (kind === 'subscriptions' && data.start_date === '') delete data.start_date
+  return data
+}

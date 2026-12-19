@@ -42,6 +42,7 @@ function normalize(s, today) {
   if (!['recurring', 'one_time'].includes(out.billing_type) || !['day', 'week', 'month', 'year'].includes(out.cycle)) throw new Error('周期类型无效')
   if (!Number.isInteger(Number(out.cycle_count)) || out.cycle_count < 1) throw new Error('周期数量必须为正整数')
   out.amount = Number(out.amount); out.cycle_count = Number(out.cycle_count)
+  if (out.start_date === '' || out.start_date == null) out.start_date = today
   if (out.family_members == null) out.family_members = []
   if (!Array.isArray(out.family_members)) throw new Error('家庭成员格式不正确')
   for (const k of ['start_date', 'end_date', 'next_renewal_date', 'trial_end', 'cancel_by', 'last_renewed_at']) {

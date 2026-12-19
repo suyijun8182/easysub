@@ -456,7 +456,8 @@
 <script setup>
 import { addCycle, initialAnchor, todayYMD } from '../billing-date.js'
 import { computed, inject, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
-import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute } from 'vue-router'
+import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
+import { consumeEditRequest } from '../android-preview/ui-behavior.js'
 import { useI18n } from 'vue-i18n'
 import api from '../api'
 import { useAuth } from '../stores/auth'
@@ -492,6 +493,7 @@ const showForm = ref(false)
 const androidPreview = inject('preview', null)
 const previewRevision = inject('previewRevision', null)
 const route = useRoute()
+const router = useRouter()
 let initialForm = ''
 function confirmFormExit() {
   return !androidPreview || !showForm.value || formSnapshot() === initialForm || window.confirm(t('mobile.unsaved'))
@@ -936,7 +938,7 @@ async function save() {
     for (const k of ['card_last4', 'card_expiry']) if (!payload[k]) payload[k] = null
     if (payload.id) await api.put(`/api/subscriptions/${payload.id}`, payload)
     else {
-      payload.billing_anchor_day = initialAnchor(payload.cycle, payload.start_date, payload.next_renewal_date)
+      if (!androidPreview) payload.billing_anchor_day = initialAnchor(payload.cycle, payload.start_date, payload.next_renewal_date)
       await api.post('/api/subscriptions', payload)
     }
     showForm.value = false
@@ -1100,8 +1102,9 @@ onMounted(async () => {
   loadFormOptions()
   if (await list && (androidPreview || route.query.edit) && !pageRequest.signal.aborted) {
     const target = subs.value.find(s => s.id === Number(route.query.edit || route.query.renew || route.query.delete))
-    if (target && route.query.edit) openEdit(target)
-    else if (target && route.query.renew) askRenew(target)
+    if (target && route.query.edit) {
+      if (!androidPreview || consumeEditRequest(router.options.history, route.fullPath)) openEdit(target)
+    } else if (target && route.query.renew) askRenew(target)
     else if (target && route.query.delete) askDelete(target)
   }
 })

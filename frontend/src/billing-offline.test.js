@@ -45,6 +45,19 @@ test('离线编辑按新开始日和周期重新推断锚定日', async () => {
   assert.equal(s.billing_anchor_day, 29)
 })
 
+test('开始日期留空时仍能新建订阅和修改旧订阅的到期日', async () => {
+  const store = createPreviewStore('2027-01-01')
+  const state = structuredClone(store.state)
+  state.subscriptions = [{ ...state.subscriptions[0], start_date: '', next_renewal_date: '2027-01-31', billing_anchor_day: 31 }]
+  store.loadState(state)
+  const edited = await store.request('put', '/api/subscriptions/1', { next_renewal_date: '2027-02-25' })
+  assert.equal(edited.billing_anchor_day, 25)
+  assert.equal(edited.start_date, '2027-01-01')
+  const created = await store.request('post', '/api/subscriptions', { name: 'New', start_date: '', next_renewal_date: '2027-01-31' })
+  assert.equal(created.billing_anchor_day, 31)
+  assert.equal(created.start_date, '2027-01-01')
+})
+
 test('旧订阅空锚定日随备份恢复和改名保持不变', async () => {
   const store = createPreviewStore('2027-01-01')
   store.restore({subscriptions: [{name: '旧订阅', start_date: '2027-01-31', next_renewal_date: '2027-02-28', billing_anchor_day: null}]}, true)

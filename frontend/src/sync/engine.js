@@ -39,6 +39,13 @@ export async function synchronize(sync, transport, persist) {
     await persist()
   } while (page.has_more)
   const operations = Object.values(sync.pending).filter(op => !sync.conflicts[op.id])
+  // Create referenced rows before linking, and unlink before a deletion can change a subscription's version.
+  function priority(op) {
+    if (!['categories', 'payment-methods', 'bundles'].includes(op.kind)) return 0
+    if (op.deleted) return 1
+    return !op.base_version || op.restore ? -1 : 0
+  }
+  operations.sort((a, b) => priority(a) - priority(b))
   for (let i = 0; i < operations.length; i += caps.max_batch || 100) {
     sync.inflight = structuredClone(operations.slice(i, i + (caps.max_batch || 100)))
     await persist(); await send(sync.inflight)
