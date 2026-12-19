@@ -5,25 +5,26 @@ from datetime import date
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel
-from sqlalchemy import delete, or_, select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from app import activity, icon_library
-from app.billing import add_cycle, compute_next_renewal, initial_anchor
+from app.billing import add_cycle, compute_next_renewal, initial_anchor, updated_anchor
 from app.database import get_db
 from app.deps import get_current_user
 from app.models import Category, NotificationLog, Subscription, User
 from app.schemas import SubscriptionIn, SubscriptionOut, SubscriptionUpdate
 from app.security import verify_password
 from app.services import exchange
+from app.services.relations import Relations, category_names, visible_to
 
 router = APIRouter(prefix="/api/subscriptions", tags=["subscriptions"])
 
 
-def _to_out(db: Session, sub: Subscription, base_currency: str) -> SubscriptionOut:
-    out = SubscriptionOut.model_validate(sub)
+def _to_out(db: Session, sub: Subscription, user: User, relations=None) -> SubscriptionOut:
+    out = (relations or Relations(db, user)).subscription_out(sub)
     out.amount_in_base = round(
-        exchange.convert(db, sub.amount, sub.currency, base_currency), 2
+        exchange.convert(db, sub.amount, sub.currency, user.base_currency), 2
     )
     return out
 
@@ -46,7 +47,8 @@ def list_subs(
         Subscription.next_renewal_date,
     )
     rows = db.scalars(stmt).all()
-    return [_to_out(db, s, user.base_currency) for s in rows]
+    relations = Relations(db, user)
+    return [_to_out(db, s, user, relations) for s in rows]
 
 
 @router.post("", response_model=SubscriptionOut)
@@ -56,6 +58,7 @@ def create_sub(
     db: Session = Depends(get_db),
 ):
     data = payload.model_dump()
+    Relations(db, user).validate(data)
     data["start_date"] = data.get("start_date") or date.today()
     data["billing_anchor_day"] = initial_anchor(data["cycle"], data["start_date"], data.get("next_renewal_date"), data.get("billing_anchor_day"))
     # 附加信息：常用订阅名自动补全官方网站
@@ -75,7 +78,7 @@ def create_sub(
     db.commit()
     db.refresh(sub)
     activity.log("subscription.create", f"新增订阅「{sub.name}」", user=user)
-    return _to_out(db, sub, user.base_currency)
+    return _to_out(db, sub, user)
 
 
 # ---------- CSV 批量导入 / 导出（须声明在 /{sub_id} 之前，避免路径被吞） ----------
@@ -89,9 +92,7 @@ _CSV_FIELDS = [
 def export_csv(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     """导出当前用户的订阅为 CSV。"""
     subs = db.scalars(select(Subscription).where(Subscription.user_id == user.id)).all()
-    cat_map = {c.id: c.name for c in db.scalars(
-        select(Category).where(or_(Category.user_id == user.id, Category.is_system.is_(True)))
-    ).all()}
+    cat_map = category_names(db, user.id)
     buf = io.StringIO()
     w = csv.writer(buf)
     w.writerow(_CSV_FIELDS)
@@ -118,7 +119,7 @@ def import_csv(payload: CsvImportIn, user: User = Depends(get_current_user), db:
     reader = csv.DictReader(io.StringIO(text))
     existing_cats = {
         c.name: c for c in db.scalars(
-            select(Category).where(or_(Category.user_id == user.id, Category.is_system.is_(True)))
+            select(Category).where(visible_to(Category, user.id))
         ).all()
     }
 
@@ -183,7 +184,7 @@ def get_sub(sub_id: int, user: User = Depends(get_current_user), db: Session = D
     sub = db.get(Subscription, sub_id)
     if not sub or sub.user_id != user.id:
         raise HTTPException(404, "订阅不存在")
-    return _to_out(db, sub, user.base_currency)
+    return _to_out(db, sub, user)
 
 
 @router.put("/{sub_id}", response_model=SubscriptionOut)
@@ -197,18 +198,15 @@ def update_sub(
     if not sub or sub.user_id != user.id:
         raise HTTPException(404, "订阅不存在")
     changes = payload.model_dump(exclude_unset=True)
-    changes.pop("billing_anchor_day", None)
-    if "next_renewal_date" in changes and changes["next_renewal_date"] != sub.next_renewal_date:
-        sub.billing_anchor_day = changes["next_renewal_date"].day if changes["next_renewal_date"] else None
+    Relations(db, user).validate(changes, sub)
+    changes["billing_anchor_day"] = updated_anchor(sub, changes)
     for k, v in changes.items():
         setattr(sub, k, v)
-    if sub.cycle not in ("month", "year"):
-        sub.billing_anchor_day = None
     if sub.billing_type == "one_time":
         sub.next_renewal_date = None
     db.commit()
     db.refresh(sub)
-    return _to_out(db, sub, user.base_currency)
+    return _to_out(db, sub, user)
 
 
 class RenewIn(BaseModel):
@@ -257,7 +255,7 @@ def renew_sub(
         f"续费「{sub.name}」（{mode}），下次到期 {sub.next_renewal_date}",
         user=user,
     )
-    return _to_out(db, sub, user.base_currency)
+    return _to_out(db, sub, user)
 
 
 class ReorderIn(BaseModel):

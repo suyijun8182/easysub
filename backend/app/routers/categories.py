@@ -1,11 +1,12 @@
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import or_, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.deps import get_current_user
 from app.models import Category, User
 from app.schemas import CategoryIn, CategoryOut
+from app.services.relations import visible_to
 
 router = APIRouter(prefix="/api/categories", tags=["categories"])
 
@@ -14,7 +15,7 @@ router = APIRouter(prefix="/api/categories", tags=["categories"])
 def list_categories(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     rows = db.scalars(
         select(Category)
-        .where(or_(Category.is_system.is_(True), Category.user_id == user.id))
+        .where(visible_to(Category, user.id))
         .order_by(Category.sort, Category.id)
     ).all()
     return rows

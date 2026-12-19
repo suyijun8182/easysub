@@ -29,6 +29,8 @@ class SyncTests(unittest.TestCase):
         with Session(self.engine) as db:
             db.add_all([User(id=1, username="alice", email="alice@example.test", password_hash=self.password_hash), User(id=2, username="bob", email="bob@example.test", password_hash=self.password_hash)])
             db.commit()
+            self.headers = {"Authorization": "Bearer " + create_access_token(1, db.get(User, 1).auth_version)}
+            self.other_headers = {"Authorization": "Bearer " + create_access_token(2, db.get(User, 2).auth_version)}
         app = FastAPI()
         for router in (auth.router, subscriptions.router, sync.router, backup.router):
             app.include_router(router)
@@ -37,8 +39,6 @@ class SyncTests(unittest.TestCase):
                 yield db
         app.dependency_overrides[get_db] = local_db
         self.client = TestClient(app)
-        self.headers = {"Authorization": "Bearer " + create_access_token(1)}
-        self.other_headers = {"Authorization": "Bearer " + create_access_token(2)}
         self.cap = self.client.get("/api/sync/v1/capabilities", headers=self.headers).json()
 
     def tearDown(self):

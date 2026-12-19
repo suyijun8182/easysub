@@ -16,6 +16,19 @@ export function todayYMD() {
   return formatYMD({ year: d.getFullYear(), month: d.getMonth() + 1, day: d.getDate() })
 }
 
+export function initialAnchor(cycle, start, renewal, anchor = null) {
+  if (!['month', 'year'].includes(cycle)) return null
+  if (anchor != null && anchor !== '') {
+    const day = Number(anchor)
+    if (!Number.isInteger(day) || day < 1 || day > 31) throw new Error('锚定日必须为 1–31')
+    return day
+  }
+  const startDay = parseYMD(start).day
+  if (!renewal) return startDay
+  const { year, month, day } = parseYMD(renewal)
+  return day === Math.min(startDay, daysInMonth(year, month)) ? startDay : day
+}
+
 export function addCycle(ymd, cycle, count = 1, anchorDay = null) {
   let { year, month, day } = parseYMD(ymd)
   const n = Math.max(1, Math.trunc(Number(count)) || 1)

@@ -1,11 +1,12 @@
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import or_, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.deps import get_current_user
 from app.models import PaymentMethod, User
 from app.schemas import PaymentMethodIn, PaymentMethodOut
+from app.services.relations import visible_to
 
 router = APIRouter(prefix="/api/payment-methods", tags=["payment-methods"])
 
@@ -14,7 +15,7 @@ router = APIRouter(prefix="/api/payment-methods", tags=["payment-methods"])
 def list_methods(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     return db.scalars(
         select(PaymentMethod)
-        .where(or_(PaymentMethod.is_system.is_(True), PaymentMethod.user_id == user.id))
+        .where(visible_to(PaymentMethod, user.id))
         .order_by(PaymentMethod.id)
     ).all()
 

@@ -8,8 +8,9 @@ from app.billing import add_cycle
 from app.database import get_db
 from app.deps import get_current_user
 from app.models import Subscription, User
-from app.schemas import DashboardOut, SubscriptionOut
+from app.schemas import DashboardOut
 from app.services import exchange
+from app.services.relations import Relations
 
 router = APIRouter(prefix="/api/dashboard", tags=["dashboard"])
 
@@ -56,10 +57,12 @@ def dashboard(user: User = Depends(get_current_user), db: Session = Depends(get_
 
     recent = sorted(subs, key=lambda s: s.created_at, reverse=True)[:8]
 
+    relations = Relations(db, user)
+
     def conv(items):
         out = []
         for s in items:
-            o = SubscriptionOut.model_validate(s)
+            o = relations.subscription_out(s)
             o.amount_in_base = round(exchange.convert(db, s.amount, s.currency, base), 2)
             out.append(o)
         return out

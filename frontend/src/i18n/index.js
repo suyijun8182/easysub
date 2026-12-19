@@ -3,6 +3,7 @@ import { createI18n } from 'vue-i18n'
 const zh = {
   app: { title: '省心订阅 EasySub', tagline: '订阅 / 续费 / 保号，一个都不漏' },
   setup: {
+    offline: '数据库暂时无法连接',
     engine: '数据库类型', sqlite: 'SQLite（推荐，免安装，适合个人和家庭）', mysql: 'MySQL（已有 MySQL 或多实例）',
     title: '数据库安装向导', subtitle: '首次使用，请选择数据库类型',
     host: '主机地址', port: '端口', user: '用户名', password: '密码', database: '数据库名',
@@ -205,6 +206,7 @@ const zh = {
 const en = {
   app: { title: 'EasySub', tagline: 'Never miss a renewal again' },
   setup: {
+    offline: 'The database is temporarily unavailable',
     engine: '数据库类型', sqlite: 'SQLite（推荐，免安装，适合个人和家庭）', mysql: 'MySQL（已有 MySQL 或多实例）',
     title: 'Database Setup', subtitle: '首次使用，请选择数据库类型',
     host: 'Host', port: 'Port', user: 'User', password: 'Password', database: 'Database',
@@ -406,6 +408,7 @@ const en = {
 const ru = {
   app: { title: 'EasySub', tagline: 'Не пропустите ни одного продления' },
   setup: {
+    offline: 'База данных временно недоступна',
     engine: '数据库类型', sqlite: 'SQLite（推荐，免安装，适合个人和家庭）', mysql: 'MySQL（已有 MySQL 或多实例）',
     title: 'Настройка базы данных', subtitle: '首次使用，请选择数据库类型',
     host: 'Хост', port: 'Порт', user: 'Пользователь', password: 'Пароль', database: 'База данных',

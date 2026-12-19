@@ -12,12 +12,13 @@ from sqlalchemy import delete, event, inspect, or_, select
 from sqlalchemy.orm import Session
 
 from app import crypto
-from app.billing import initial_anchor, compute_next_renewal
+from app.billing import initial_anchor, compute_next_renewal, updated_anchor
 from app.config import settings
 from app.models import (Bundle, Category, Currency, ExchangeRate, NotificationLog,
                         PaymentMethod, Subscription, SyncChange, SyncReceipt, SyncRecord, SyncState, User)
 from app.schemas import CategoryIn, PaymentMethodIn, BundleIn, CurrencyIn, SubscriptionIn
 from app.services import notify
+from app.services.relations import visible_to
 
 MODELS = {"categories": Category, "payment-methods": PaymentMethod, "bundles": Bundle,
           "currencies": Currency, "subscriptions": Subscription}
@@ -69,9 +70,7 @@ def _state(db, user_id):
 def _rows(db, user_id):
     rows = {}
     for kind, model in MODELS.items():
-        condition = model.user_id == user_id
-        if kind in ("categories", "payment-methods"):
-            condition = or_(condition, model.is_system.is_(True))
+        condition = visible_to(model, user_id)
         if kind == "currencies":
             condition = or_(condition, model.is_custom.is_(False))
         rows[kind] = db.scalars(select(model).where(condition).execution_options(populate_existing=True)).all()
@@ -201,7 +200,11 @@ def _relation(db, user_id, kind, identity):
     record = db.get(SyncRecord, identity) if isinstance(identity, str) else None
     if not record or record.user_id != user_id or record.kind != kind or record.deleted:
         raise ValueError("Invalid relation")
-    return int(record.entity_pk)
+    model = MODELS[kind]
+    pk = int(record.entity_pk)
+    if db.scalar(select(model.id).where(model.id == pk, visible_to(model, user_id))) is None:
+        raise ValueError("Invalid relation")
+    return pk
 
 
 def apply_operation(db, user, operation):
@@ -240,6 +243,8 @@ def apply_operation(db, user, operation):
                 raise ValueError("Protected preference")
             for key, value in data.items():
                 if key == "category_order":
+                    if value is not None and (not isinstance(value, list) or None in value):
+                        raise ValueError("Invalid category order")
                     value = [_relation(db, user.id, "categories", v) for v in value or []]
                 elif key == "base_currency":
                     row = db.get(Currency, value)
@@ -272,14 +277,12 @@ def apply_operation(db, user, operation):
             if currency and currency.is_custom and currency.user_id != user.id:
                 raise ValueError("Wrong currency owner")
             data["start_date"] = data["start_date"] or date.today()
-            if row is not None and "billing_anchor_day" not in operation.data:
-                data.pop("billing_anchor_day", None)
-            elif row is None:
+            if row is None:
                 data["billing_anchor_day"] = initial_anchor(data["cycle"], data["start_date"], data["next_renewal_date"], data.get("billing_anchor_day"))
-            if data["cycle"] not in ("month", "year"):
-                data["billing_anchor_day"] = None
+            else:
+                data["billing_anchor_day"] = updated_anchor(row, data)
             if data["billing_type"] == "recurring" and not data["next_renewal_date"]:
-                data["next_renewal_date"] = compute_next_renewal(data["start_date"], data["cycle"], data["cycle_count"], anchor_day=data.get("billing_anchor_day", row.billing_anchor_day if row else None))
+                data["next_renewal_date"] = compute_next_renewal(data["start_date"], data["cycle"], data["cycle_count"], anchor_day=data["billing_anchor_day"])
             if data["created_at"] is None:
                 data.pop("created_at")
             if data["billing_type"] == "one_time":

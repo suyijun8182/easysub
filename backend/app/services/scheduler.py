@@ -11,6 +11,7 @@ from app import activity, database
 from app.config import settings
 from app.models import Category, NotificationLog, PaymentMethod, Subscription, User
 from app.services import exchange, notify
+from app.services.relations import visible_to
 
 _scheduler: BackgroundScheduler | None = None
 
@@ -259,8 +260,12 @@ def _build_text(db, sub: Subscription, user: User, days_left: int) -> str:
         head = f"🔔 *续费提醒*｜还有 {days_left} 天到期"
 
     # 关联信息
-    cat = db.get(Category, sub.category_id) if sub.category_id else None
-    pm = db.get(PaymentMethod, sub.payment_method_id) if sub.payment_method_id else None
+    cat = db.scalar(select(Category).where(
+        Category.id == sub.category_id, visible_to(Category, user.id)
+    )) if sub.category_id else None
+    pm = db.scalar(select(PaymentMethod).where(
+        PaymentMethod.id == sub.payment_method_id, visible_to(PaymentMethod, user.id)
+    )) if sub.payment_method_id else None
     unit = _CYCLE_CN.get(sub.cycle, sub.cycle)
     cycle_str = f"每 {sub.cycle_count} {unit}" if (sub.cycle_count or 1) > 1 else f"每{unit}"
 

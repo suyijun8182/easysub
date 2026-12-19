@@ -45,6 +45,38 @@ class SQLiteSetupTests(unittest.TestCase):
             for key, expected in [('journal_mode', 'wal'), ('foreign_keys', 1), ('busy_timeout', 30000), ('synchronous', 1)]:
                 self.assertEqual(conn.execute(text('PRAGMA '+key)).scalar(), expected)
 
+    def test_offline_installation_rejects_setup_without_connecting(self):
+        saved = {'host': 'db', 'user': 'u', 'database': 'old'}
+        bootstrap.save_config(saved)
+        with patch.object(bootstrap, 'test_connection', return_value=(True, 'ok')) as connect, \
+                patch.object(setup, '_initialize') as initialize, patch.object(bootstrap, 'save_config') as save:
+            for route in ('test', 'save'):
+                with self.subTest(route=route):
+                    r = self.client.post('/api/setup/' + route, json={'engine': 'sqlite'})
+                    self.assertEqual(r.status_code, 503)
+                    self.assertIn('数据库暂时无法连接', r.json()['detail'])
+            connect.assert_not_called()
+            initialize.assert_not_called()
+            save.assert_not_called()
+        self.assertEqual(bootstrap.load_config(), saved)
+
+    def test_offline_setup_message_uses_request_language(self):
+        bootstrap.save_config({'engine': 'sqlite', 'path': 'data/easysub.db'})
+        for language, message in [('en-US', 'temporarily unavailable'), ('ru', 'временно недоступна')]:
+            with self.subTest(language=language):
+                r = self.client.post('/api/setup/test', headers={'Accept-Language': language}, json={'engine': 'sqlite'})
+                self.assertEqual(r.status_code, 503)
+                self.assertIn(message, r.json()['detail'])
+
+    def test_first_install_can_retry_after_initialization_failure(self):
+        cfg = {'engine': 'sqlite'}
+        with patch.object(setup, 'seed_all', side_effect=RuntimeError):
+            self.assertEqual(self.client.post('/api/setup/save', json=cfg).status_code, 500)
+        self.assertFalse(bootstrap.config_exists())
+        self.assertFalse(database.is_configured())
+        self.assertEqual(self.client.post('/api/setup/save', json=cfg).status_code, 200)
+        self.assertEqual(self.client.post('/api/setup/save', json=cfg).status_code, 400)
+
     def test_auto_backup_emits_encrypted_json_and_sqlite_snapshot(self):
         from app.services import autobackup
         r = self.client.post('/api/setup/save', json={'engine': 'sqlite', 'path': 'data/easysub.db'})

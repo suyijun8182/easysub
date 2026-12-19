@@ -1,8 +1,9 @@
-import { addCycle, todayYMD } from '../billing-date.js'
+import { addCycle, initialAnchor, todayYMD } from '../billing-date.js'
 export { addCycle } from '../billing-date.js'
 // Isolated, in-memory design preview. Never connects to the production API.
 import seed from './seed.json' with { type: 'json' }
 import cachedIcons from './cached-icons.json' with { type: 'json' }
+import { localEntity } from '../sync/entity-fields.js'
 
 const copy = x => JSON.parse(JSON.stringify(x))
 const isoToday = todayYMD
@@ -35,7 +36,7 @@ function normalize(s, today) {
     category_id: null, payment_method_id: null, bundle_id: null, start_date: today, end_date: null,
     billing_anchor_day: null, next_renewal_date: today, last_renewed_at: null, trial_end: null, cancel_by: null,
     card_last4: '', card_expiry: '', family_members: [], remind_days_before: '7,6,5,4,3,2,1',
-    is_active: true, auto_renew: true, show_in_calendar: true, sort: 0, created_at: new Date().toISOString(), ...s }
+    is_active: true, auto_renew: true, show_in_calendar: true, sort: 0, created_at: new Date().toISOString(), ...localEntity('subscriptions', s) }
   if (typeof out.name !== 'string' || !out.name.trim()) throw new Error('请输入服务名称')
   if (!Number.isFinite(Number(out.amount)) || Number(out.amount) < 0) throw new Error('金额必须是非负数')
   if (!['recurring', 'one_time'].includes(out.billing_type) || !['day', 'week', 'month', 'year'].includes(out.cycle)) throw new Error('周期类型无效')
@@ -49,12 +50,8 @@ function normalize(s, today) {
   if (out.card_last4 && !/^\d{4}$/.test(out.card_last4)) throw new Error('卡末四位应为四个数字')
   if (out.card_expiry && !/^(0[1-9]|1[0-2])\/(\d{2}|\d{4})$/.test(out.card_expiry)) throw new Error('卡有效期格式为 MM/YY')
   if (out.billing_type === 'one_time') { out.next_renewal_date = null; out.auto_renew = false }
-  if (!['month', 'year'].includes(out.cycle)) out.billing_anchor_day = null
-  else if (!Object.hasOwn(s, 'billing_anchor_day') || s.billing_anchor_day === '') out.billing_anchor_day = Number((s.next_renewal_date || out.start_date).slice(8))
-  else if (out.billing_anchor_day != null) {
-    out.billing_anchor_day = Number(out.billing_anchor_day)
-    if (!Number.isInteger(out.billing_anchor_day) || out.billing_anchor_day < 1 || out.billing_anchor_day > 31) throw new Error('锚定日必须为 1–31')
-  }
+  // 旧备份和未改到期日的编辑保留原有的 null。
+  if (s.billing_anchor_day !== null) out.billing_anchor_day = initialAnchor(out.cycle, out.start_date, s.next_renewal_date, s.billing_anchor_day)
   if (out.billing_type === 'recurring' && !s.next_renewal_date) {
     out.next_renewal_date = out.start_date
     for (let guard = 0; out.next_renewal_date < today && guard < 1000; guard++) out.next_renewal_date = addCycle(out.next_renewal_date, out.cycle, out.cycle_count, out.billing_anchor_day)
@@ -108,13 +105,13 @@ export function createPreviewStore(fixedDay = null) {
       for (const entity of data[key] || []) {
         if (!entity?.name || typeof entity.name !== 'string') throw new Error('备份实体缺少名称')
         let target = candidate[key].find(e => e.name === entity.name)
-        if (!target) { target = { ...copy(entity), id: next++, is_system: false }; candidate[key].push(target) }
-        else if (replace) Object.assign(target, { ...copy(entity), id: target.id })
+        if (!target) { target = localEntity(key, { ...entity, id: next++, is_system: false }); candidate[key].push(target) }
+        else if (replace) Object.assign(target, localEntity(key, entity), { id: target.id })
         maps[key].set(entity.id, target.id)
       }
     }
     for (const c of data.currencies || []) if (!candidate.currencies.some(e => e.code === c.code)) {
-      candidate.currencies.push({ ...copy(c), is_custom: c.is_custom ?? !seed.CURRENCIES.some(([code]) => code === c.code) })
+      candidate.currencies.push({ ...localEntity('currencies', c), is_custom: c.is_custom ?? !seed.CURRENCIES.some(([code]) => code === c.code) })
     }
     let skipped = 0
     const subscriptionIds = new Map()
@@ -177,7 +174,10 @@ export function createPreviewStore(fixedDay = null) {
     if (subMatch) {
       const id = Number(subMatch[1]); const s = state.subscriptions.find(s => s.id === id)
       if (!id && method === 'get') return state.subscriptions.filter(s => (params.active == null || s.is_active === params.active) && (!params.billing_type || s.billing_type === params.billing_type)).sort((a, b) => a.sort - b.sort || (a.next_renewal_date || '9999').localeCompare(b.next_renewal_date || '9999')).map(out)
-      if (!id && method === 'post') { const item = normalize({ ...body, id: next++ }, today); state.subscriptions.push(item); log('subscription.create', `新增「${item.name}」`); return out(item) }
+      if (!id && method === 'post') {
+        const item = normalize({ ...body, billing_anchor_day: body.billing_anchor_day ?? undefined, id: next++ }, today)
+        state.subscriptions.push(item); log('subscription.create', `新增「${item.name}」`); return out(item)
+      }
       if (!s) throw new Error('订阅不存在')
       if (subMatch[2]) {
         if (s.billing_type === 'one_time') throw new Error('买断无需续费')
@@ -186,7 +186,12 @@ export function createPreviewStore(fixedDay = null) {
         if (body.mode !== 'due') s.start_date = today
         s.last_renewed_at = today; log('subscription.renew', `续费「${s.name}」，${body.mode === 'due' ? '原到期日' : '今天'}起算`); return out(s)
       }
-      if (method === 'put') { const anchor = body.next_renewal_date !== undefined && body.next_renewal_date !== s.next_renewal_date ? Number((body.next_renewal_date || today).slice(8)) : s.billing_anchor_day; Object.assign(s, normalize({ ...s, ...body, billing_anchor_day: anchor, id: s.id }, today)); log('subscription.update', `编辑「${s.name}」`); return out(s) }
+      if (method === 'put') {
+        const updated = { ...s, ...body, id: s.id, billing_anchor_day: s.billing_anchor_day ?? null }
+        if (updated.next_renewal_date !== s.next_renewal_date || !['month', 'year'].includes(s.cycle)) delete updated.billing_anchor_day
+        Object.assign(s, normalize(updated, today))
+        log('subscription.update', `编辑「${s.name}」`); return out(s)
+      }
       if (method === 'delete') {
         state.subscriptions = state.subscriptions.filter(x => x.id !== id); state.notifications = state.notifications.filter(x => x.subscription_id !== id); log('subscription.delete', `删除「${s.name}」`); return { ok: true }
       }
@@ -205,12 +210,12 @@ export function createPreviewStore(fixedDay = null) {
           if (key === 'currencies' && Number(body.rate_to_base) > 0) state.rates[existing.code] = Number(body.rate_to_base)
           return copy(existing)
         }
-        const obj = { ...copy(body), is_system: false, is_custom: true, ...(key === 'currencies' ? { code: String(body.code || '').toUpperCase() } : { id: next++ }) }
+        const obj = localEntity(key, { ...body, is_system: false, is_custom: true, ...(key === 'currencies' ? { code: String(body.code || '').toUpperCase() } : { id: next++ }) })
         if (key === 'currencies') { if (!/^[A-Z0-9]{2,8}$/.test(obj.code) || !(body.rate_to_base > 0)) throw new Error('请输入币种代码和有效汇率'); state.rates[obj.code] = Number(body.rate_to_base) }
         list.push(obj); log('entity.create', `新增${body.name}`); return copy(obj)
       }
       if (!item) throw new Error('项目不存在')
-      if (method === 'put') { Object.assign(item, body, { [identity]: item[identity] }); return copy(item) }
+      if (method === 'put') { Object.assign(item, localEntity(key, body), { [identity]: item[identity] }); return copy(item) }
       if (key === 'currencies' && (state.user.base_currency === id || state.subscriptions.some(s => s.currency === id))) throw new Error('该币种仍在使用，不能删除')
       state[key] = list.filter(x => x !== item)
       const field = { categories: 'category_id', payment_methods: 'payment_method_id', bundles: 'bundle_id' }[key]
@@ -240,6 +245,7 @@ export function createPreviewStore(fixedDay = null) {
   log('preview.start', '打开完整功能预览；刷新重置，不连接正式 API')
   function loadState(value) {
     state = copy(value)
+    for (const key of ['subscriptions', 'categories', 'payment_methods', 'bundles', 'currencies']) state[key] = state[key].map(row => localEntity(key, row))
     for (const currency of state.currencies) currency.is_custom ??= !seed.CURRENCIES.some(([code]) => code === currency.code)
     next = Math.max(1000, ...['subscriptions', 'categories', 'payment_methods', 'bundles', 'logs', 'notifications'].flatMap(k => (state[k] || []).map(r => Number(r.id) + 1)))
   }

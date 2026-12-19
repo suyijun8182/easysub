@@ -18,6 +18,7 @@ from app.deps import get_current_user
 from app.models import ApiToken, User
 from app.schemas import UserOut, UserUpdate
 from app.security import hash_password, verify_password, session_tokens
+from app.services.relations import Relations
 
 router = APIRouter(prefix="/api/me", tags=["me"])
 
@@ -38,11 +39,13 @@ def update_me(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    for field, value in payload.model_dump(exclude_unset=True).items():
+    changes = payload.model_dump(exclude_unset=True)
+    Relations(db, user).validate(changes)
+    for field, value in changes.items():
         setattr(user, field, value)
     db.commit()
     db.refresh(user)
-    return user
+    return Relations(db, user).user_out()
 
 
 @router.patch("/account", response_model=UserOut)
@@ -62,7 +65,7 @@ def update_account(
     db.commit()
     db.refresh(user)
     activity.log("account.update", f"修改账号信息：{user.username}", user=user)
-    return user
+    return Relations(db, user).user_out()
 
 
 @router.post("/password")

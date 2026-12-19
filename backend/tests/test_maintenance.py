@@ -6,12 +6,12 @@ from unittest.mock import patch
 import pyotp
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
 
 from app.database import Base, get_db
-from app.models import ApiToken, User
+from app.models import ActivityLog, ApiToken, SyncChange, SyncReceipt, SyncRecord, SyncState, User
 from app.routers import auth, users, admin, backup, notifications
 from app.security import create_access_token, create_refresh_token, hash_password
 
@@ -29,8 +29,8 @@ class AccountSafetyTests(unittest.TestCase):
         self.engine = self.make_engine()
         Base.metadata.create_all(self.engine)
         with Session(self.engine) as db:
-            db.add(User(id=1, username='alice', email='alice@example.com', password_hash=self.password_hash, is_admin=True))
-            db.add(User(id=2, username='bob', email='bob@example.com', password_hash=self.password_hash))
+            db.add(User(id=1, username='alice', email='alice@example.com', password_hash=self.password_hash, is_admin=True, auth_version=0))
+            db.add(User(id=2, username='bob', email='bob@example.com', password_hash=self.password_hash, auth_version=0))
             db.flush()
             db.add(ApiToken(user_id=2, name='script', token=hashlib.sha256(b'api-test-token').hexdigest()))
             db.commit()
@@ -48,6 +48,48 @@ class AccountSafetyTests(unittest.TestCase):
     def tearDown(self):
         self.client.close()
         self.engine.dispose()
+
+    def test_deleted_account_credentials_and_data_do_not_follow_reused_id(self):
+        from app.services.sync import capture
+
+        refresh = create_refresh_token(2)
+        api_headers = {'Authorization': 'Bearer api-test-token'}
+        for headers in (self.headers, api_headers):
+            self.assertEqual(self.client.get('/api/auth/me', headers=headers).status_code, 200)
+        self.assertEqual(self.client.post('/api/auth/refresh', json={'refresh_token': refresh}).status_code, 200)
+        with Session(self.engine) as db:
+            capture(db, 2)
+            db.add(SyncReceipt(user_id=2, device_id='phone', operation_id='edit', fingerprint='x', payload='{}'))
+            db.add(ActivityLog(user_id=2, username='bob', action='auth.login'))
+            db.commit()
+        self.assertEqual(self.client.delete('/api/admin/users/2', headers=self.admin_headers).status_code, 200)
+        created = self.client.post('/api/admin/users', headers=self.admin_headers, json={
+            'username': 'newuser', 'email': 'newuser@example.com', 'password': 'new-password'})
+        self.assertEqual(created.status_code, 200, created.text)
+        if self.engine.dialect.name == 'sqlite':
+            self.assertEqual(created.json()['id'], 2)
+        for headers in (self.headers, api_headers):
+            with self.subTest(headers='access' if headers == self.headers else 'api'):
+                self.assertEqual(self.client.get('/api/auth/me', headers=headers).status_code, 401)
+        with self.subTest(headers='refresh'):
+            self.assertEqual(self.client.post('/api/auth/refresh', json={'refresh_token': refresh}).status_code, 401)
+        with Session(self.engine) as db:
+            for model in (ActivityLog, ApiToken, SyncState, SyncRecord, SyncChange, SyncReceipt):
+                with self.subTest(model=model.__name__):
+                    self.assertIsNone(db.scalar(select(model).where(model.user_id == 2)))
+            version = db.get(User, created.json()['id']).auth_version
+            self.assertGreater(version, 0)
+            self.assertLess(version, 2**31 - 1)
+
+    def test_delete_account_with_api_token_and_foreign_keys(self):
+        if self.engine.dialect.name == 'sqlite':
+            with self.engine.connect() as conn:
+                conn.exec_driver_sql('PRAGMA foreign_keys=ON')
+        response = self.client.delete('/api/admin/users/2', headers=self.admin_headers)
+        self.assertEqual(response.status_code, 200, response.text)
+        with Session(self.engine) as db:
+            self.assertIsNone(db.get(User, 2))
+            self.assertIsNone(db.scalar(select(ApiToken).where(ApiToken.user_id == 2)))
 
     def test_enabled_2fa_cannot_be_reset_with_api_token(self):
         secret = pyotp.random_base32()

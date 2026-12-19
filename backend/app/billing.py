@@ -6,7 +6,27 @@ def initial_anchor(cycle: str, start: date, renewal: date | None, anchor: int | 
         return None
     if anchor is not None and (not isinstance(anchor, int) or isinstance(anchor, bool) or not 1 <= anchor <= 31):
         raise ValueError("锚定日必须为 1–31")
-    return anchor if anchor is not None else (renewal or start).day
+    if anchor is not None:
+        return anchor
+    if renewal and renewal.day != min(start.day, _days_in_month(renewal.year, renewal.month)):
+        return renewal.day
+    return start.day
+
+
+def updated_anchor(sub, changes: dict) -> int | None:
+    cycle = changes.get("cycle", sub.cycle)
+    renewal = changes.get("next_renewal_date", sub.next_renewal_date)
+    if cycle not in ("month", "year"):
+        return None
+    if sub.cycle in ("month", "year") and renewal == sub.next_renewal_date:
+        return sub.billing_anchor_day
+    # 同步从原到期日顺推的续费时，短月仍沿用用户此前选定的日期。
+    if (changes.get("last_renewed_at") and changes["last_renewed_at"] != sub.last_renewed_at
+            and changes.get("start_date") == sub.start_date and cycle == sub.cycle
+            and sub.next_renewal_date and changes.get("billing_anchor_day") == sub.billing_anchor_day
+            and renewal == add_cycle(sub.next_renewal_date, cycle, sub.cycle_count, sub.billing_anchor_day)):
+        return sub.billing_anchor_day
+    return initial_anchor(cycle, changes.get("start_date") or sub.start_date, renewal)
 
 
 def add_cycle(d: date, cycle: str, count: int, anchor_day: int | None = None) -> date:
@@ -34,9 +54,8 @@ def _add_months(d: date, months: int, anchor_day: int | None = None) -> date:
 
 def _days_in_month(year: int, month: int) -> int:
     if month == 12:
-        nxt = date(year + 1, 1, 1)
-    else:
-        nxt = date(year, month + 1, 1)
+        return 31
+    nxt = date(year, month + 1, 1)
     return (nxt - date(year, month, 1)).days
 
 

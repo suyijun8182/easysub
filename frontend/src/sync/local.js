@@ -1,10 +1,64 @@
 import { edit, emptySync, synchronize, resolveConflict } from './engine.js'
 import { createTransport, serverUrl } from './transport.js'
+import { wireEntity } from './entity-fields.js'
 const kinds = { categories: 'categories', 'payment-methods': 'payment_methods', bundles: 'bundles', currencies: 'currencies', subscriptions: 'subscriptions' }
 const relations = { category_id: 'categories', payment_method_id: 'payment-methods', bundle_id: 'bundles' }
 const clone = value => structuredClone(value)
 const RATES_URL = 'https://open.er-api.com/v6/latest/'
 const prefs = ['base_currency', 'monthly_budget', 'notify_settings', 'category_order']
+
+function repairOutbox(sync) {
+  const repaired = new Set(), missing = new Set()
+  const invalid = conflict => ['INVALID_DATA', '数据格式、字段或关联无效，未应用该操作'].includes(conflict?.error)
+  function references(op, ids) {
+    if (op.deleted || !['preferences', 'subscriptions'].includes(op.kind)) return false
+    const refs = op.kind === 'preferences' ? op.data.category_order : Object.keys(relations).map(key => op.data[key])
+    return Array.isArray(refs) && refs.some(id => ids.has(id))
+  }
+  // Preserve immutable retries unless the server cannot accept the old fields.
+  if (sync.inflight) sync.inflight = sync.inflight.filter(op => {
+    if (op.deleted || !kinds[op.kind] || op.kind === 'currencies') return true
+    const data = wireEntity(op.kind, op.data)
+    if (Object.keys(op.data).every(key => Object.hasOwn(data, key) || ['is_system', 'is_custom', 'created_at'].includes(key))) return true
+    sync.pending[op.id] ??= op
+    if (!op.base_version) missing.add(op.id)
+    return false
+  })
+  if (missing.size) sync.inflight = sync.inflight.filter(op => {
+    if (!references(op, missing)) return true
+    const pending = sync.pending[op.id] ??= op
+    if (pending.op_id === op.op_id) pending.op_id = crypto.randomUUID()
+    return false
+  })
+  for (const [id, conflict] of Object.entries(sync.conflicts)) {
+    if (kinds[conflict.local.kind] || conflict.local.kind === 'preferences') sync.pending[id] ??= clone(conflict.local)
+  }
+  for (const op of Object.values(sync.pending)) {
+    if (!kinds[op.kind] || sync.inflight?.some(sent => sent.op_id === op.op_id)) continue
+    const data = wireEntity(op.kind, op.data)
+    if (Object.keys(data).length === Object.keys(op.data).length) continue
+    // Receipts bind an operation ID to its original data, including rejected writes.
+    op.data = data
+    op.op_id = crypto.randomUUID()
+    const conflict = sync.conflicts[op.id]
+    if (conflict && !invalid(conflict)) conflict.local = clone(op)
+    else {
+      delete sync.conflicts[op.id]
+      repaired.add(op.id)
+    }
+  }
+  // A rejected category can also block otherwise valid references to it.
+  if (!repaired.size) return
+  for (const op of Object.values(sync.pending)) {
+    if (!references(op, repaired)) continue
+    if (invalid(sync.conflicts[op.id])) {
+      op.op_id = crypto.randomUUID()
+      delete sync.conflicts[op.id]
+    }
+    delete sync.pending[op.id]
+    sync.pending[op.id] = op
+  }
+}
 // hooks.synced receives { server, tokens, epoch, cursor } after each complete sync; hooks.unlinked
 // fires when sync stops being usable. Android uses them to drive its background change check.
 export async function createLocal(store, storage, changed, transportFactory = createTransport, hooks = {}) {
@@ -19,6 +73,7 @@ export async function createLocal(store, storage, changed, transportFactory = cr
     local.user.monthly_budget = null
     doc = { local, sync: emptySync(), mappings: {}, link: null, tokens: {}, iconCache: {} }
   }
+  repairOutbox(doc.sync)
   store.loadState(doc.local)
   let queue = Promise.resolve(), closing = false, syncQueued = null, activeTransport = null, syncing = false
   const serial = fn => { const result = queue.then(fn); queue = result.catch(() => {}); return result }
@@ -40,14 +95,13 @@ export async function createLocal(store, storage, changed, transportFactory = cr
     return doc.mappings[key(kind, id)] ||= crypto.randomUUID()
   }
   function wire(kind, row) {
-    const data = clone(row); delete data.id; delete data.user_id
+    const data = clone(wireEntity(kind, row))
     if (data.icon) {
       const cached = Object.values(doc.iconCache).find(icon => icon.data === data.icon)
       if (cached) data.icon = cached.source
       else if (doc.link && data.icon.startsWith(doc.link.server + '/')) data.icon = data.icon.slice(doc.link.server.length)
     }
     if (kind === 'subscriptions') {
-      delete data.category_name; delete data.monthly_cost; delete data.days_until_renewal
       for (const [field, target] of Object.entries(relations)) data[field] = identity(target, row[field])
     }
     if (kind === 'currencies') { data.rate_base = doc.exchangeBase || 'CNY'; data.rate_to_base = store.state.rates[row.code] ?? null }
@@ -113,7 +167,11 @@ export async function createLocal(store, storage, changed, transportFactory = cr
         if (record.kind !== 'currencies') data.id = Number(localIds[record.id])
         if (/^\/(static\/icons|api\/icons\/library)\//.test(data.icon || '') && doc.link) data.icon = doc.iconCache[record.id]?.source === data.icon ? doc.iconCache[record.id].data : doc.link.server + data.icon
         if (record.kind === 'subscriptions') for (const [property] of Object.entries(relations)) data[property] = data[property] ? Number(localIds[data[property]]) || null : null
-        if (record.kind === 'currencies') { if (data.rate_to_base > 0) state.rates[data.code] = data.rate_to_base; delete data.rate_base; delete data.rate_to_base }
+        if (record.kind === 'currencies') {
+          data.is_custom ??= !record.readonly
+          if (data.rate_to_base > 0) state.rates[data.code] = data.rate_to_base
+          delete data.rate_base; delete data.rate_to_base
+        }
         state[field].push(data)
       } else if (record.kind === 'preferences') {
         data.category_order = (data.category_order || []).map(id => Number(localIds[id])).filter(Boolean)

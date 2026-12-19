@@ -3,6 +3,7 @@ import axios from 'axios'
 
 const routes = [
   { path: '/setup', component: () => import('../views/Setup.vue'), meta: { guest: true, setup: true } },
+  { path: '/offline', component: () => import('../views/Setup.vue'), props: { offline: true }, meta: { guest: true, offline: true } },
   { path: '/login', component: () => import('../views/Login.vue'), meta: { guest: true } },
   {
     path: '/',
@@ -36,23 +37,25 @@ async function checkConfigured() {
       const { data } = await axios.get('/api/setup/status')
       if (data.configured) { configured = true; return true }
       if (data.config_present) { await sleep(1200); continue }  // 后端自愈中
-      return false  // 确为首次安装，未配置
+      if (data.configured === false && data.config_present === false) return false
     } catch {
       await sleep(1200)  // 后端暂不可达，重试
     }
   }
-  return false
+  return null
 }
 
 router.beforeEach(async (to) => {
+  if (to.meta.offline && to.redirectedFrom) return true
   const isConfigured = await checkConfigured()
+  if (isConfigured === null) return to.meta.offline ? true : '/offline'
 
   // 未配置数据库：强制进入安装向导
   if (!isConfigured) {
     return to.meta.setup ? true : '/setup'
   }
   // 已配置：不再允许访问安装向导
-  if (to.meta.setup) return '/login'
+  if (to.meta.setup || to.meta.offline) return '/login'
 
   // 登录态校验
   const loggedIn = !!localStorage.getItem('access_token')

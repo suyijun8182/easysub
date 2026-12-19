@@ -454,7 +454,7 @@
 </template>
 
 <script setup>
-import { addCycle, todayYMD } from '../billing-date.js'
+import { addCycle, initialAnchor, todayYMD } from '../billing-date.js'
 import { computed, inject, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
@@ -935,7 +935,10 @@ async function save() {
     for (const k of ['trial_end', 'cancel_by']) if (!payload[k]) payload[k] = null
     for (const k of ['card_last4', 'card_expiry']) if (!payload[k]) payload[k] = null
     if (payload.id) await api.put(`/api/subscriptions/${payload.id}`, payload)
-    else await api.post('/api/subscriptions', payload)
+    else {
+      payload.billing_anchor_day = initialAnchor(payload.cycle, payload.start_date, payload.next_renewal_date)
+      await api.post('/api/subscriptions', payload)
+    }
     showForm.value = false
     toast(t('settings.saved'))
     load()

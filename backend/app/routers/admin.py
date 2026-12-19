@@ -1,17 +1,23 @@
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session
 
 from app import activity
 from app.database import get_db
 from app.deps import get_admin_user
 from app.models import (
+    ActivityLog,
+    ApiToken,
     Bundle,
     Category,
     Currency,
     NotificationLog,
     PaymentMethod,
     Subscription,
+    SyncChange,
+    SyncReceipt,
+    SyncRecord,
+    SyncState,
     User,
 )
 from app.schemas import AdminUserCreate, AdminUserOut, AdminUserUpdate
@@ -115,7 +121,9 @@ def delete_user(
         raise HTTPException(400, "不能删除唯一的管理员")
 
     # 清理该用户的全部数据（保持外键完整）
-    db.execute(delete(NotificationLog).where(NotificationLog.user_id == user_id))
+    db.execute(update(ActivityLog).where(ActivityLog.user_id == user_id).values(user_id=None))
+    for model in (ApiToken, SyncChange, SyncReceipt, SyncRecord, SyncState, NotificationLog):
+        db.execute(delete(model).where(model.user_id == user_id))
     db.execute(delete(Subscription).where(Subscription.user_id == user_id))
     db.execute(delete(Bundle).where(Bundle.user_id == user_id))
     db.execute(delete(Category).where(Category.user_id == user_id))

@@ -25,6 +25,114 @@ function fixture(extra = []) {
   }
   return { storage: { load: async () => saved && structuredClone(saved), save: async value => { saved = structuredClone(value) } }, transport: () => transport, candidate: { server: 'https://example.com', username: 'alice', account_id: 1, tokens: {}, caps }, records, add, bump(row, data) { row.version++; row.seq = ++seq; row.data = data; changes.push(structuredClone(row)) }, offline(value) { offline = value }, get saved() { return saved } }
 }
+test('Android full subscription form edits keep derived fields out of storage and sync', async () => {
+  const f = fixture(), store = createPreviewStore(), local = await createLocal(store, f.storage, () => {}, f.transport)
+  await local.connect(f.candidate)
+  await local.request('post', '/api/subscriptions', { name: 'Phone', amount: 12, family_members: ['Alice'] })
+  await local.sync()
+  const [row] = await local.request('get', '/api/subscriptions')
+  assert.equal(row.amount_in_base, 12)
+  const form = { ...row, family_members: [...row.family_members, 'Bob'], amount: 15, trial_end: null, cancel_by: null }
+  const saved = await local.request('put', '/api/subscriptions/' + row.id, form)
+  assert.equal(saved.amount_in_base, 15)
+  assert.ok(!Object.hasOwn(f.saved.local.subscriptions[0], 'amount_in_base'))
+  await local.sync()
+  const remote = Object.values(f.records).find(r => r.kind === 'subscriptions').data
+  assert.deepEqual(remote.family_members, ['Alice', 'Bob'])
+  assert.equal(remote.amount, 15)
+  assert.deepEqual(Object.keys(remote).sort(), [
+    'billing_anchor_day', 'name', 'plan', 'icon', 'url', 'notes', 'remark', 'ipv4', 'ipv6', 'category_id',
+    'payment_method_id', 'bundle_id', 'amount', 'currency', 'billing_type', 'cycle', 'cycle_count', 'start_date',
+    'next_renewal_date', 'end_date', 'is_active', 'auto_renew', 'show_in_calendar', 'family_members',
+    'remind_days_before', 'trial_end', 'cancel_by', 'card_last4', 'card_expiry', 'last_renewed_at', 'created_at', 'sort'
+  ].sort())
+})
+
+test('Android shared settings form sends only the fields for each entity', async () => {
+  const f = fixture(), store = createPreviewStore(), local = await createLocal(store, f.storage, () => {}, f.transport)
+  const form = { name: 'Custom', icon: 'X', color: '#12805c', sort: 2, note: 'note', code: 'PTS', symbol: 'P', rate_to_base: 3 }
+  for (const kind of ['categories', 'payment-methods', 'bundles', 'currencies']) await local.request('post', '/api/' + kind, form)
+  assert.ok(!Object.hasOwn(store.state.categories.at(-1), 'symbol'))
+  const table = await local.request('get', '/api/currencies/rate-table')
+  await local.request('put', '/api/currencies/PTS', table.items.find(r => r.code === 'PTS'))
+  assert.ok(!Object.hasOwn(store.state.currencies.at(-1), 'per_unit_in_base'))
+  await local.connect(f.candidate)
+  const data = kind => Object.values(f.records).find(r => r.kind === kind && r.data.name === 'Custom').data
+  assert.deepEqual(data('categories'), { name: 'Custom', icon: 'X', color: '#12805c', sort: 2 })
+  assert.deepEqual(data('payment-methods'), { name: 'Custom', icon: 'X' })
+  assert.deepEqual(data('bundles'), { name: 'Custom', note: 'note' })
+  assert.deepEqual(data('currencies'), { name: 'Custom', code: 'PTS', symbol: 'P', rate_base: 'CNY', rate_to_base: 3 })
+})
+
+test('upgrade repairs dirty local, pending, in-flight and rejected edits without dropping newer changes', async () => {
+  const f = fixture(), local = await createLocal(createPreviewStore(), f.storage, () => {}, f.transport)
+  await local.connect(f.candidate)
+  for (const name of ['pending', 'inflight', 'rejected', 'conflict']) await local.request('post', '/api/subscriptions', { name })
+  const { sync, local: state } = f.saved
+  for (const row of state.subscriptions) row.amount_in_base = 0
+  const [pending, inflight, rejected, conflict] = Object.values(sync.pending)
+  for (const op of Object.values(sync.pending)) op.data.amount_in_base = 0
+  sync.inflight = [structuredClone(inflight)]
+  inflight.op_id = crypto.randomUUID()
+  inflight.data.notes = 'newer offline change'
+  sync.conflicts[rejected.id] = { local: structuredClone(rejected), server: null, error: 'INVALID_DATA' }
+  sync.conflicts[conflict.id] = { local: structuredClone(conflict), server: { version: 3, data: { name: 'web' } } }
+  const store = createPreviewStore(), upgraded = await createLocal(store, f.storage, () => {}, f.transport)
+  assert.ok(store.state.subscriptions.every(row => !Object.hasOwn(row, 'amount_in_base')))
+  await upgraded.sync()
+  for (const op of [pending, inflight, rejected]) {
+    assert.equal(f.records[op.id].data.name, op.data.name)
+    assert.ok(!Object.hasOwn(f.records[op.id].data, 'amount_in_base'))
+    assert.equal(f.records[op.id].version, 1)
+  }
+  assert.equal(f.records[inflight.id].data.notes, 'newer offline change')
+  assert.deepEqual(Object.keys(upgraded.status.pending), [conflict.id])
+  assert.equal(upgraded.status.conflicts[conflict.id].server.data.name, 'web')
+  await upgraded.resolve(conflict.id, 'local')
+  assert.ok(!Object.hasOwn(f.records[conflict.id].data, 'amount_in_base'))
+})
+
+test('upgrade retries rejected settings and the subscriptions blocked by their references', async () => {
+  const f = fixture(), local = await createLocal(createPreviewStore(), f.storage, () => {}, f.transport)
+  await local.connect(f.candidate)
+  const category = await local.request('post', '/api/categories', { name: 'Travel' })
+  await local.request('post', '/api/subscriptions', { name: 'SIM', category_id: category.id })
+  await local.request('patch', '/api/me', { category_order: [category.id] })
+  const { sync } = f.saved
+  const [cat, sub, prefs] = Object.values(sync.pending)
+  Object.assign(cat.data, { note: '', code: '', symbol: '', rate_to_base: 1 })
+  for (const op of [cat, sub, prefs]) {
+    sync.conflicts[op.id] = { local: structuredClone(op), server: sync.records[op.id] || null, error: 'INVALID_DATA' }
+  }
+  delete sync.pending[cat.id]
+  const upgraded = await createLocal(createPreviewStore(), f.storage, () => {}, f.transport)
+  assert.deepEqual(upgraded.status.conflicts, {})
+  assert.equal(Object.keys(upgraded.status.pending)[0], cat.id)
+  for (const op of [cat, sub, prefs]) assert.notEqual(upgraded.status.pending[op.id].op_id, op.op_id)
+  await upgraded.sync()
+  assert.deepEqual(f.records[cat.id].data, { name: 'Travel' })
+  assert.equal(f.records[sub.id].data.category_id, cat.id)
+  assert.deepEqual(f.records[prefs.id].data.category_order, [cat.id])
+})
+
+test('upgrade requeues an in-flight subscription after its new invalid category, preserving unrelated receipts', async () => {
+  const f = fixture(), local = await createLocal(createPreviewStore(), f.storage, () => {}, f.transport)
+  await local.connect(f.candidate)
+  const category = await local.request('post', '/api/categories', { name: 'Business' })
+  await local.request('post', '/api/subscriptions', { name: 'Taxi', category_id: category.id })
+  await local.request('post', '/api/subscriptions', { name: 'Personal' })
+  const { sync } = f.saved
+  const [cat, sub, unrelated] = Object.values(sync.pending)
+  cat.data.note = ''
+  sync.inflight = structuredClone([cat, sub, unrelated])
+  const upgraded = await createLocal(createPreviewStore(), f.storage, () => {}, f.transport)
+  assert.deepEqual(upgraded.status.inflight, [unrelated])
+  assert.notEqual(upgraded.status.pending[sub.id].op_id, sub.op_id)
+  await upgraded.sync()
+  assert.equal(f.records[sub.id].data.category_id, cat.id)
+  assert.equal(f.records[unrelated.id].version, 1)
+})
+
 test('real local entry starts empty, merges full local entities, survives reload and uploads offline edits', async () => {
   const f = fixture(), store = createPreviewStore(), local = await createLocal(store, f.storage, () => {}, f.transport)
   assert.equal(store.state.subscriptions.length, 0)
@@ -202,6 +310,14 @@ test('phone fetches rates online, keeps manual custom rates, survives sync and r
   const reloaded = createPreviewStore()
   await createLocal(reloaded, f.storage, () => {}, f.transport, { fetch })
   assert.equal(reloaded.state.rates.USD, 0.14)
+})
+test('pending custom currency keeps its manual rate when refreshed before upload', async () => {
+  const f = fixture(), store = createPreviewStore()
+  const local = await createLocal(store, f.storage, () => {}, f.transport, { fetch: rateResponse({ CNY: 1, ABC: 99 }) })
+  await local.connect(f.candidate)
+  await local.request('post', '/api/currencies', { code: 'ABC', name: 'Custom', symbol: 'A', rate_to_base: 3 })
+  await local.refreshRates()
+  assert.equal(store.state.rates.ABC, 3)
 })
 test('failed rate fetch keeps cached rates and reports a readable error', async () => {
   const f = fixture(), store = createPreviewStore()
