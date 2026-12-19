@@ -10,7 +10,12 @@ Self-hosted subscription / renewal manager with **14 notification channels**, so
 - **Changelog / 更新日志**: https://github.com/suyijun8182/easysub/blob/main/CHANGELOG.md
 - **Live demo / 在线体验**: https://easysub.vviip.dpdns.org:8443/ （`guest` / `guest123`）
 
-## 🆕 v2.1.3
+## 🆕 v2.1.4
+
+- **Security update, please upgrade**: the setup API stays closed while the database is offline, accounts are better isolated, backups are checked before a restore, and month-end subscriptions keep their day.
+  **安全更新，建议升级**：数据库离线时不再开放安装接口，加强账号隔离，恢复前先检查备份，修复月底订阅的续费日期。
+
+## v2.1.3
 
 - **Clearer dashboard**: amounts are no longer cut off, category names show in full, long categories collapse behind "Show all", and clicking a subscription opens its editor.
   **仪表盘更清楚**：金额不再被截断，分类名称完整显示，长分类可展开收起，点订阅直接编辑。
