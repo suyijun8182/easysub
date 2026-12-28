@@ -1,4 +1,4 @@
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Header, HTTPException
 from typing import Annotated, Literal
 from pydantic import BaseModel, Field, RootModel, field_validator, model_validator
 
@@ -63,10 +63,20 @@ def status():
     }
 
 
-@router.post("/test")
-def test(cfg: DBConfig):
+def _require_first_install(language: str):
     if database.is_configured():
         raise HTTPException(400, "系统已完成数据库配置")
+    if bootstrap.config_exists():
+        message = {
+            "en": "The database is temporarily unavailable. Please try again later.",
+            "ru": "База данных временно недоступна. Повторите попытку позже.",
+        }.get(language[:2].lower(), "数据库暂时无法连接，请稍后重试")
+        raise HTTPException(503, message)
+
+
+@router.post("/test")
+def test(cfg: DBConfig, accept_language: Annotated[str, Header()] = ""):
+    _require_first_install(accept_language)
     ok, msg = bootstrap.test_connection(cfg.model_dump())
     if not ok:
         raise HTTPException(400, f"连接失败：{msg}")
@@ -74,9 +84,8 @@ def test(cfg: DBConfig):
 
 
 @router.post("/save")
-def save(cfg: DBConfig):
-    if database.is_configured():
-        raise HTTPException(400, "系统已完成数据库配置")
+def save(cfg: DBConfig, accept_language: Annotated[str, Header()] = ""):
+    _require_first_install(accept_language)
     ok, msg = bootstrap.test_connection(cfg.model_dump())
     if not ok:
         raise HTTPException(400, f"连接失败：{msg}")

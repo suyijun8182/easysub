@@ -5,6 +5,13 @@ export function appearance(user = {}) {
   }
 }
 
+// Mark this history entry only. A new tap on the same subscription gets a new entry.
+export function consumeEditRequest(history, fullPath) {
+  if (history.state?.openedEdit === fullPath) return false
+  history.replace(fullPath, { ...history.state, openedEdit: fullPath })
+  return true
+}
+
 export function detailBackTarget(historyState) {
   const path = historyState?.back
   return typeof path === 'string' && path.startsWith('/') && !path.startsWith('//')

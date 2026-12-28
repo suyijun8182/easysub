@@ -7,10 +7,11 @@
 from datetime import date, datetime
 import math
 import secrets
+
 import pyotp
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 from sqlalchemy import delete, or_, select
 from sqlalchemy.orm import Session
 
@@ -20,16 +21,18 @@ from app.config import settings
 from app.billing import compute_next_renewal, initial_anchor
 from app.database import get_db
 from app.deps import get_admin_user, get_current_user
-from app.models import Bundle, Category, Currency, ExchangeRate, NotificationLog, PaymentMethod, Subscription, User
+from app.models import Bundle, Category, Currency, ExchangeRate, NotificationLog, PaymentMethod, Subscription, User, new_auth_version
+from app.schemas import SubscriptionIn
 from app.security import hash_password
 from app.services import notify
+from app.services.relations import visible_to
 
 router = APIRouter(prefix="/api/backup", tags=["backup"])
 
 EXPORT_VERSION = 1
 
 
-def _sub_dict(s: Subscription) -> dict:
+def _sub_dict(s: Subscription, allowed: dict) -> dict:
     return {
         "name": s.name,
         "plan": s.plan,
@@ -39,9 +42,7 @@ def _sub_dict(s: Subscription) -> dict:
         "remark": s.remark,
         "ipv4": s.ipv4,
         "ipv6": s.ipv6,
-        "category_id": s.category_id,
-        "payment_method_id": s.payment_method_id,
-        "bundle_id": s.bundle_id,
+        **{key: getattr(s, key) if getattr(s, key) in ids else None for key, ids in allowed.items()},
         "amount": s.amount,
         "currency": s.currency,
         "billing_type": s.billing_type,
@@ -80,20 +81,30 @@ def _collect_entities(db: Session, user: User) -> dict:
 
     cats = db.scalars(
         select(Category).where(
+            visible_to(Category, user.id),
             or_(Category.user_id == user.id, Category.id.in_(used_cat_ids))
         )
     ).all()
     pms = db.scalars(
         select(PaymentMethod).where(
+            visible_to(PaymentMethod, user.id),
             or_(PaymentMethod.user_id == user.id, PaymentMethod.id.in_(used_pm_ids))
         )
     ).all()
     bundles = db.scalars(select(Bundle).where(Bundle.user_id == user.id)).all()
+    allowed = {
+        "category_id": {c.id for c in cats},
+        "payment_method_id": {p.id for p in pms},
+        "bundle_id": {b.id for b in bundles},
+    }
     currencies = db.scalars(
         select(Currency).where(Currency.is_custom.is_(True), Currency.user_id == user.id)
     ).all()
     rate_base = settings.exchange_api_base.upper()
-    rates = db.scalars(select(ExchangeRate).where(ExchangeRate.base == rate_base)).all()
+    private_codes = select(Currency.code).where(Currency.is_custom.is_(True), Currency.user_id != user.id)
+    rates = db.scalars(select(ExchangeRate).where(
+        ExchangeRate.base == rate_base, ExchangeRate.quote.not_in(private_codes)
+    )).all()
 
     return {
         "categories": [
@@ -111,7 +122,7 @@ def _collect_entities(db: Session, user: User) -> dict:
         "currencies": [
             {"code": c.code, "name": c.name, "symbol": c.symbol} for c in currencies
         ],
-        "subscriptions": [_sub_dict(s) for s in subs],
+        "subscriptions": [_sub_dict(s, allowed) for s in subs],
         "rate_base": rate_base,
         "rates": {r.quote: r.rate for r in rates},
     }
@@ -134,11 +145,66 @@ def _s(v, n: int):
     return v[:n] if isinstance(v, str) else v
 
 
-def _parse_date(v):
-    try:
-        return date.fromisoformat(v) if v else None
-    except (TypeError, ValueError):
-        return None
+class _BackupSubscription(SubscriptionIn):
+    """仅要求 v1 备份已有的核心账单字段。
+
+    系统能存下的值（如 CSV 导入的非标准周期）必须能恢复，否则一条旧记录会让整份备份作废。
+    """
+    model_config = ConfigDict(strict=True, allow_inf_nan=False)
+    name: str
+    amount: float
+    currency: str
+    billing_type: str
+    cycle: str
+    cycle_count: int = Field(le=2**31 - 1)
+    start_date: date
+    last_renewed_at: date | None = None
+    created_at: datetime | None = None
+    sort: int = 0
+
+    @field_validator("start_date", "next_renewal_date", "end_date", "last_renewed_at",
+                     "trial_end", "cancel_by", "created_at", mode="before")
+    @classmethod
+    def parse_iso(cls, value, info):
+        if isinstance(value, str):
+            return (datetime if info.field_name == "created_at" else date).fromisoformat(value)
+        return value
+
+
+def _invalid_backup(locale: str, path: str):
+    message = {
+        "en": "Invalid backup data. No changes were made.",
+        "ru": "Некорректные данные резервной копии. Изменения не внесены.",
+    }.get(locale, "备份数据无效，原数据未更改。")
+    raise HTTPException(400, f"{path} — {message}")
+
+
+def _checked_block(block: dict, locale: str, path: str = "") -> dict:
+    if not isinstance(block, dict) or ("user" in block and not isinstance(block["user"], dict)):
+        _invalid_backup(locale, path + "user")
+    if not isinstance(block.get("subscriptions"), list):
+        _invalid_backup(locale, path + "subscriptions")
+    subs = []
+    for i, row in enumerate(block["subscriptions"]):
+        location = f"{path}subscriptions[{i}]"
+        try:
+            sub = _BackupSubscription.model_validate(row)
+            sub.cycle_count = max(1, sub.cycle_count)  # 与 billing.add_cycle 的处理一致
+            if "billing_anchor_day" not in sub.model_fields_set or sub.billing_anchor_day is not None:
+                sub.billing_anchor_day = initial_anchor(sub.cycle, sub.start_date, sub.next_renewal_date, sub.billing_anchor_day)
+            if sub.billing_type == "one_time":
+                sub.next_renewal_date = None
+            elif not sub.next_renewal_date:
+                sub.next_renewal_date = compute_next_renewal(
+                    sub.start_date, sub.cycle, sub.cycle_count, anchor_day=sub.billing_anchor_day
+                )
+        except ValidationError as exc:
+            fields = exc.errors(include_input=False)[0]["loc"]
+            _invalid_backup(locale, location + "".join(f".{field}" for field in fields))
+        except (ValueError, OverflowError):
+            _invalid_backup(locale, location)
+        subs.append(sub.model_dump())
+    return {**block, "subscriptions": subs}
 
 
 def _restore_entities(db: Session, user: User, data: dict, replace: bool) -> int:
@@ -150,7 +216,6 @@ def _restore_entities(db: Session, user: User, data: dict, replace: bool) -> int
     lock_account(db, user.id)
     if replace:
         reset_generation(db, user.id)
-    subs_in = data.get("subscriptions") or []
 
     if replace:
         # 先清通知记录，否则有过提醒的订阅受外键约束删不掉（debug17）
@@ -165,17 +230,13 @@ def _restore_entities(db: Session, user: User, data: dict, replace: bool) -> int
     existing_cats = {
         c.name: c
         for c in db.scalars(
-            select(Category).where(
-                or_(Category.user_id == user.id, Category.is_system.is_(True))
-            )
+            select(Category).where(visible_to(Category, user.id))
         ).all()
     }
     existing_pms = {
         p.name: p
         for p in db.scalars(
-            select(PaymentMethod).where(
-                or_(PaymentMethod.user_id == user.id, PaymentMethod.is_system.is_(True))
-            )
+            select(PaymentMethod).where(visible_to(PaymentMethod, user.id))
         ).all()
     }
     existing_bundles = {
@@ -255,12 +316,10 @@ def _restore_entities(db: Session, user: User, data: dict, replace: bool) -> int
                 existing_rate.rate = rate
             else:
                 db.add(ExchangeRate(base=data["rate_base"], quote=code, rate=rate))
-    for s in subs_in:
-        start = _parse_date(s.get("start_date")) or date.today()
-        billing_type = s.get("billing_type", "recurring")
+    for s in data["subscriptions"]:
         sub = Subscription(
             user_id=user.id,
-            name=_s(s.get("name") or "导入订阅", 128),
+            name=_s(s["name"].strip() or "导入订阅", 128),
             plan=_s(s.get("plan"), 128),
             icon=_s(s.get("icon"), 512),
             url=_s(s.get("url"), 512),
@@ -271,33 +330,29 @@ def _restore_entities(db: Session, user: User, data: dict, replace: bool) -> int
             category_id=cat_map.get(s.get("category_id")),
             payment_method_id=pm_map.get(s.get("payment_method_id")),
             bundle_id=bundle_map.get(s.get("bundle_id")),
-            amount=s.get("amount", 0.0) or 0.0,
-            currency=_s(s.get("currency") or user.base_currency, 8),
-            billing_type=billing_type,
-            cycle=s.get("cycle", "month"),
-            cycle_count=s.get("cycle_count", 1) or 1,
-            start_date=start,
-            next_renewal_date=_parse_date(s.get("next_renewal_date")),
-            end_date=_parse_date(s.get("end_date")),
-            last_renewed_at=_parse_date(s.get("last_renewed_at")),
+            amount=s["amount"],
+            currency=_s(s["currency"].strip() or user.base_currency, 8),
+            billing_type=s["billing_type"],
+            cycle=s["cycle"],
+            cycle_count=s["cycle_count"],
+            start_date=s["start_date"],
+            next_renewal_date=s["next_renewal_date"],
+            billing_anchor_day=s["billing_anchor_day"],
+            end_date=s["end_date"],
+            last_renewed_at=s["last_renewed_at"],
             is_active=s.get("is_active", True),
             auto_renew=s.get("auto_renew", True),
             show_in_calendar=s.get("show_in_calendar", True),
             sort=s.get("sort", 0) or 0,
             family_members=s.get("family_members"),
             remind_days_before=s.get("remind_days_before", "7,6,5,4,3,2,1") or "7,6,5,4,3,2,1",
-            trial_end=_parse_date(s.get("trial_end")),
-            cancel_by=_parse_date(s.get("cancel_by")),
+            trial_end=s["trial_end"],
+            cancel_by=s["cancel_by"],
             card_last4=_s(s.get("card_last4"), 8),
             card_expiry=_s(s.get("card_expiry"), 7),
         )
-        sub.billing_anchor_day = initial_anchor(sub.cycle, start, sub.next_renewal_date, s.get("billing_anchor_day")) if "billing_anchor_day" not in s or s["billing_anchor_day"] is not None else None
         if s.get("created_at"):
-            sub.created_at = datetime.fromisoformat(s["created_at"])
-        if billing_type == "recurring" and not sub.next_renewal_date:
-            sub.next_renewal_date = compute_next_renewal(start, sub.cycle, sub.cycle_count, anchor_day=sub.billing_anchor_day)
-        if billing_type == "one_time":
-            sub.next_renewal_date = None
+            sub.created_at = s["created_at"]
         db.add(sub)
         count += 1
 
@@ -313,9 +368,17 @@ def _restore_entities(db: Session, user: User, data: dict, replace: bool) -> int
 # --------------------------------------------------------------------------- #
 # 单用户：导出 / 导入自己的数据
 # --------------------------------------------------------------------------- #
+def _export_order(user, entities):
+    if not user.category_order:
+        return user.category_order
+    ids = {c["id"] for c in entities["categories"]}
+    return [i for i in user.category_order if i in ids]
+
+
 @router.get("/export")
 def export_data(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     """导出当前用户的全部数据为 JSON。"""
+    entities = _collect_entities(db, user)
     return {
         "export_version": EXPORT_VERSION,
         "app": "EasySub",
@@ -328,9 +391,9 @@ def export_data(user: User = Depends(get_current_user), db: Session = Depends(ge
             "notify_config": notify.load_config(user),
             "monthly_budget": user.monthly_budget,
             "notify_settings": user.notify_settings,
-            "category_order": user.category_order,
+            "category_order": _export_order(user, entities),
         },
-        **_collect_entities(db, user),
+        **entities,
     }
 
 
@@ -347,10 +410,9 @@ def import_data(
 ):
     """从导出的 JSON 恢复数据。自定义分类/付款方式/捆绑包按名称匹配，缺失则新建。"""
     data = payload.data or {}
-    if not isinstance(data.get("subscriptions"), list):
-        if isinstance(data.get("users"), list):
-            raise HTTPException(400, "这是整站备份文件，请到下方「整站备份与恢复」中导入")
-        raise HTTPException(400, "备份文件格式不正确：缺少 subscriptions")
+    if not isinstance(data.get("subscriptions"), list) and isinstance(data.get("users"), list):
+        raise HTTPException(400, "这是整站备份文件，请到下方「整站备份与恢复」中导入")
+    data = _checked_block(data, user.locale)
 
     try:
         count = _restore_entities(db, user, data, payload.replace)
@@ -368,7 +430,7 @@ def import_data(
 # --------------------------------------------------------------------------- #
 # 管理员：整站备份 / 恢复全部成员的数据
 # --------------------------------------------------------------------------- #
-def _user_meta(u: User) -> dict:
+def _user_meta(u: User, entities: dict) -> dict:
     """整站备份才导出账户信息（含密码哈希，便于完整还原账号）。仅管理员可访问。"""
     return {
         "username": u.username,
@@ -383,7 +445,7 @@ def _user_meta(u: User) -> dict:
         "locale": u.locale,
         "theme": u.theme,
         "base_currency": u.base_currency,
-        "category_order": u.category_order,
+        "category_order": _export_order(u, entities),
         "notify_config": notify.load_config(u),
         "monthly_budget": u.monthly_budget,
         "notify_settings": u.notify_settings,
@@ -396,7 +458,7 @@ def build_full_backup(db: Session) -> dict:
     payload_users = []
     for u in users:
         block = _collect_entities(db, u)
-        block["user"] = _user_meta(u)
+        block["user"] = _user_meta(u, block)
         payload_users.append(block)
     return {
         "export_version": EXPORT_VERSION,
@@ -462,32 +524,51 @@ def import_all(
             data = decrypt_backup(data, payload.password)
         except ValueError as exc:
             raise HTTPException(400, str(exc))
-    users_in = data.get("users")
-    if not isinstance(users_in, list):
+    if not isinstance(data, dict) or not isinstance(data.get("users"), list):
         raise HTTPException(400, "备份文件格式不正确：缺少 users（请使用整站备份文件）")
 
-    # Validate all authentication material before changing any account.
-    for block in users_in:
+    users_in = []
+    usernames = set()
+    for i, raw in enumerate(data["users"]):
+        block = _checked_block(raw, admin.locale, f"users[{i}].")
         meta = block.get("user") or {}
+        username = meta.get("username")
+        if not isinstance(username, str) or not username.strip() or username in usernames:
+            _invalid_backup(admin.locale, f"users[{i}].user.username")
+        usernames.add(username)
         if meta.get("totp_enabled"):
             try:
                 pyotp.TOTP(meta["totp_secret"]).now()
             except Exception:
                 raise HTTPException(400, "备份中的两步验证密钥无效，原数据未更改")
+        users_in.append(block)
 
+    try:
+        created_users, total_subs = _restore_users(db, users_in, payload.replace)
+        db.commit()
+    except Exception as e:  # noqa: BLE001
+        _import_failed(db, e, admin)
+    activity.log(
+        "backup.import_all",
+        f"管理员恢复整站备份：新建 {created_users} 个用户，共导入 {total_subs} 个订阅",
+        user=admin,
+        level="warn",
+    )
+    return {"ok": True, "users": len(users_in), "created_users": created_users, "imported": total_subs}
+
+
+def _restore_users(db: Session, users_in: list[dict], replace: bool) -> tuple[int, int]:
     existing_users = {u.username: u for u in db.scalars(select(User)).all()}
     from app.services.sync import lock_account
-    targets = sorted({existing_users[ub.get("user", {}).get("username")].id for ub in users_in if ub.get("user", {}).get("username") in existing_users})
+    targets = sorted(existing_users[ub["user"]["username"]].id for ub in users_in if ub["user"]["username"] in existing_users)
     for user_id in targets:
         lock_account(db, user_id)
     created_users = 0
     total_subs = 0
 
     for ub in users_in:
-        meta = ub.get("user") or {}
-        username = meta.get("username")
-        if not username:
-            continue
+        meta = ub["user"]
+        username = meta["username"]
 
         target = existing_users.get(username)
         if not target:
@@ -504,12 +585,13 @@ def import_all(
                 locale=meta.get("locale", "zh"),
                 theme=meta.get("theme", "light"),
                 base_currency=meta.get("base_currency", "CNY"),
-                category_order=meta.get("category_order"),
             )
             db.add(target)
             db.flush()
             existing_users[username] = target
             created_users += 1
+        else:
+            target.auth_version = new_auth_version()
 
         lock_account(db, target.id)
         if "totp_enabled" in meta:
@@ -518,22 +600,10 @@ def import_all(
         target.totp_pending_secret = None
         target.reset_code = None
         target.email_code = None
-        # Never restore a backed-up session version, even for recreated user IDs.
-        target.auth_version = secrets.randbelow(2**31 - 1) + 1
         # 恢复该用户的通知渠道配置（旧备份无此字段则跳过）
         if isinstance(meta.get("notify_config"), dict):
             notify.apply_config(target, meta["notify_config"])
 
-        total_subs += _restore_entities(db, target, ub, payload.replace)
+        total_subs += _restore_entities(db, target, ub, replace)
 
-    try:
-        db.commit()
-    except Exception as e:  # noqa: BLE001
-        _import_failed(db, e, admin)
-    activity.log(
-        "backup.import_all",
-        f"管理员恢复整站备份：新建 {created_users} 个用户，共导入 {total_subs} 个订阅",
-        user=admin,
-        level="warn",
-    )
-    return {"ok": True, "users": len(users_in), "created_users": created_users, "imported": total_subs}
+    return created_users, total_subs

@@ -2,6 +2,11 @@
   <div class="setup">
     <div class="card setup-card">
       <div class="wordmark"><span class="mark"><i></i></span><span>EasySub</span></div>
+      <template v-if="offline">
+        <h1 role="alert">{{ t('setup.offline') }}</h1>
+        <div class="acts"><button class="btn" @click="retry">{{ t('common.retry') }}</button></div>
+      </template>
+      <template v-else>
       <h1>{{ t('setup.title') }}</h1>
       <p class="sub">{{ t('setup.subtitle') }}</p>
 
@@ -48,6 +53,7 @@
         </button>
       </div>
 
+      </template>
       <div class="lang">
         <button :class="{ on: locale === 'zh' }" @click="setLang('zh')">中文</button>
         <button :class="{ on: locale === 'en' }" @click="setLang('en')">EN</button>
@@ -63,7 +69,9 @@ import { useI18n } from 'vue-i18n'
 import { icon } from '../icons'
 import axios from 'axios'
 
+defineProps({ offline: Boolean })
 const { t, locale } = useI18n()
+function retry() { window.location.reload() }
 const cfg = reactive({ engine: 'sqlite', host: 'db', port: 3306, user: 'baohao', password: '', database: 'baohao' })
 const payload = () => cfg.engine === 'sqlite' ? { engine: 'sqlite', path: 'data/easysub.db' } : { ...cfg }
 const msg = ref('')
@@ -80,6 +88,7 @@ async function testConn() {
     const { data } = await axios.post('/api/setup/test', payload())
     ok.value = true; msg.value = `${t('setup.testOk')}: ${data.message || ''}`
   } catch (e) {
+    if (e.response?.status === 503) return retry()
     ok.value = false; msg.value = `${t('setup.testFail')}: ${e.response?.data?.detail || e.message}`
   } finally { busy.value = false; testing.value = false }
 }
@@ -91,6 +100,7 @@ async function save() {
     msg.value = t('setup.done')
     setTimeout(() => { window.location.href = '/login' }, 800)
   } catch (e) {
+    if (e.response?.status === 503) return retry()
     ok.value = false; msg.value = `${e.response?.data?.detail || e.message}`
     busy.value = false; saving.value = false
   }

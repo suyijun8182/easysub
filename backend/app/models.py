@@ -1,3 +1,4 @@
+import secrets
 from datetime import date, datetime
 
 from sqlalchemy import (
@@ -18,6 +19,11 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from sqlalchemy.dialects.mysql import LONGTEXT
 
 from app.database import Base
+
+
+def new_auth_version() -> int:
+    # 为后续递增保留有符号 INT 的高位空间。
+    return secrets.randbelow(2**30) + 1
 
 
 class User(Base):
@@ -41,7 +47,7 @@ class User(Base):
     email_code: Mapped[str | None] = mapped_column(String(16), nullable=True)
     email_code_expires: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
-    auth_version: Mapped[int] = mapped_column(Integer, default=0)
+    auth_version: Mapped[int] = mapped_column(Integer, default=new_auth_version)
     totp_pending_secret: Mapped[str | None] = mapped_column(String(64), nullable=True)
     reset_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
     reset_code_expires: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)

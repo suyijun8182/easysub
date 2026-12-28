@@ -9,9 +9,10 @@ from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.deps import get_current_user
-from app.models import Category, Subscription, User
+from app.models import Subscription, User
 from app.schemas import SubscriptionOut
 from app.services import exchange
+from app.services.relations import Relations, category_names
 
 router = APIRouter(prefix="/api/reports", tags=["reports"])
 
@@ -34,7 +35,7 @@ def insights(user: User = Depends(get_current_user), db: Session = Depends(get_d
             Subscription.billing_type == "recurring",
         )
     ).all()
-    cats = {c.id: c.name for c in db.scalars(select(Category)).all()}
+    cats = category_names(db, user.id)
     by_cat: dict[str, float] = {}
     for s in subs:
         name = cats.get(s.category_id, "未分类 / Uncategorized")
@@ -56,7 +57,7 @@ def export_report_csv(user: User = Depends(get_current_user), db: Session = Depe
     """导出报表 CSV：每个订阅的折算月度/年度成本（基准货币）+ 分类/状态。"""
     base = user.base_currency
     subs = db.scalars(select(Subscription).where(Subscription.user_id == user.id)).all()
-    cats = {c.id: c.name for c in db.scalars(select(Category)).all()}
+    cats = category_names(db, user.id)
     buf = io.StringIO()
     w = csv.writer(buf)
     w.writerow(["name", "category", "billing_type", "amount", "currency",
@@ -86,8 +87,9 @@ def ranking(user: User = Depends(get_current_user), db: Session = Depends(get_db
     ).all()
     ranked = sorted(subs, key=lambda s: _monthly_cost(db, s, base), reverse=True)
     out = []
+    relations = Relations(db, user)
     for s in ranked:
-        o = SubscriptionOut.model_validate(s)
+        o = relations.subscription_out(s)
         o.amount_in_base = round(_monthly_cost(db, s, base), 2)  # 此处复用为「月成本」
         out.append(o)
     return out
@@ -103,8 +105,9 @@ def one_time(user: User = Depends(get_current_user), db: Session = Depends(get_d
         )
     ).all()
     out = []
+    relations = Relations(db, user)
     for s in subs:
-        o = SubscriptionOut.model_validate(s)
+        o = relations.subscription_out(s)
         o.amount_in_base = round(exchange.convert(db, s.amount, s.currency, base), 2)
         out.append(o)
     return out
@@ -131,8 +134,9 @@ def upcoming(
         key=lambda s: s.next_renewal_date,
     )
     out = []
+    relations = Relations(db, user)
     for s in items:
-        o = SubscriptionOut.model_validate(s)
+        o = relations.subscription_out(s)
         o.amount_in_base = round(exchange.convert(db, s.amount, s.currency, base), 2)
         out.append(o)
     return out
@@ -156,8 +160,9 @@ def expired(user: User = Depends(get_current_user), db: Session = Depends(get_db
         reverse=True,
     )
     out = []
+    relations = Relations(db, user)
     for s in items:
-        o = SubscriptionOut.model_validate(s)
+        o = relations.subscription_out(s)
         o.amount_in_base = round(exchange.convert(db, s.amount, s.currency, base), 2)
         out.append(o)
     return out
@@ -172,7 +177,7 @@ def recent_payments(
     subs = db.scalars(
         select(Subscription).where(Subscription.user_id == user.id)
     ).all()
-    cats = {c.id: c.name for c in db.scalars(select(Category)).all()}
+    cats = category_names(db, user.id)
     rows = []
     for s in subs:
         paid_on = s.last_renewed_at or (s.start_date if s.billing_type == "one_time" else None)
@@ -206,7 +211,7 @@ def category_detail(user: User = Depends(get_current_user), db: Session = Depend
             Subscription.user_id == user.id, Subscription.is_active.is_(True)
         )
     ).all()
-    cats = {c.id: c.name for c in db.scalars(select(Category)).all()}
+    cats = category_names(db, user.id)
 
     def cat_name(s):
         return cats.get(s.category_id, "未分类 / Uncategorized")

@@ -61,7 +61,7 @@ class DefaultAdminTests(unittest.TestCase):
 
     def test_me_warns_for_default_password_and_rechecks_changed_hash(self):
         with Session(self.engine) as db:
-            db.add(User(id=1, username='legacy', email='legacy@example.com', password_hash=self.weak_hash))
+            db.add(User(id=1, username='legacy', email='legacy@example.com', password_hash=self.weak_hash, auth_version=0))
             db.commit()
         headers = {'Authorization': 'Bearer ' + security.create_access_token(1)}
         with patch.object(security, 'verify_password', wraps=security.verify_password) as verify:

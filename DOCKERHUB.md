@@ -10,7 +10,17 @@ Self-hosted subscription / renewal manager with **14 notification channels**, so
 - **Changelog / 更新日志**: https://github.com/suyijun8182/easysub/blob/main/CHANGELOG.md
 - **Live demo / 在线体验**: https://easysub.vviip.dpdns.org:8443/ （`guest` / `guest123`）
 
-## 🆕 v2.1.2
+## 🆕 v2.1.4
+
+- **Security update, please upgrade**: the setup API stays closed while the database is offline, accounts are better isolated, backups are checked before a restore, and month-end subscriptions keep their day.
+  **安全更新，建议升级**：数据库离线时不再开放安装接口，加强账号隔离，恢复前先检查备份，修复月底订阅的续费日期。
+
+## v2.1.3
+
+- **Clearer dashboard**: amounts are no longer cut off, category names show in full, long categories collapse behind "Show all", and clicking a subscription opens its editor.
+  **仪表盘更清楚**：金额不再被截断，分类名称完整显示，长分类可展开收起，点订阅直接编辑。
+
+## v2.1.2
 
 - **Faster Subscriptions page**: the list loads first and the icon library only when needed; a failed icon library no longer hides your subscriptions (thanks @leon4z).
   **「订阅管理」打开更快**，图标库按需加载，加载失败也不影响订阅列表。
@@ -28,8 +38,11 @@ Self-hosted subscription / renewal manager with **14 notification channels**, so
   **修复月末续费漂移**和时区导致的预览少一天。已经漂移到 28 号的订阅需要手动改回一次。
 - **One-command Linux install without Docker** — see the GitHub README.
   **新增不依赖 Docker 的 Linux 一键安装**，详见 GitHub README。
-- **Android 0.3.2-alpha** (APK on GitHub Releases): the top bar and sync button are no longer hidden under the status bar on some phones.
-  **Android 0.3.2-alpha**：修复部分手机上顶栏和同步按钮被状态栏遮挡。
+
+## Android
+
+- **[Android 0.3.3-alpha](https://github.com/suyijun8182/easysub/blob/main/docs/android-0.3.3.md)** syncs subscription edits and automatically retries stuck changes. Month-end renewals stay on schedule. If a date has already shifted, correct it once by hand. The dashboard shows full amounts and category names, lets you expand or collapse long lists and opens the editor when you tap a subscription. Download the APK from GitHub Releases.
+  **Android 0.3.3-alpha** 编辑订阅后能正常同步，之前因此卡住的修改会自动重试。月底续费会回到原定日期，已偏移的旧订阅请手动改正一次。仪表盘完整显示金额和分类名称，长分类可展开、收起，点订阅就能编辑。可从 GitHub Releases 下载 APK。
 
 ## Quick start / 快速开始（SQLite，推荐）
 

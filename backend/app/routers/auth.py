@@ -25,6 +25,7 @@ from app.security import (
     token_version,
 )
 from app.services import email as email_svc
+from app.services.relations import Relations
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
@@ -273,8 +274,8 @@ def refresh(payload: "RefreshIn", db: Session = Depends(get_db)):
 
 
 @router.get("/me", response_model=UserOut)
-def me(user: User = Depends(get_current_user)):
-    return user
+def me(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    return Relations(db, user).user_out()
 
 
 from app.schemas import RefreshIn  # noqa: E402  (避免前向引用问题)
