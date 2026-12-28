@@ -28,6 +28,8 @@ class Settings(BaseSettings):
     exchange_api_base: str = "USD"
     exchange_api_url: str = "https://open.er-api.com/v6/latest/"
     exchange_api_key: str = ""
+    # 主接口失败时尝试的备用地址（同样的 JSON 格式，免 key）；留空则不使用
+    exchange_api_fallback_url: str = "https://allratestoday.com/api/open/latest/"
 
     # 提醒
     reminder_scan_time: str = "09:00"

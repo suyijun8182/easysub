@@ -449,6 +449,14 @@ test('phone fetches rates online, keeps manual custom rates, survives sync and r
   await createLocal(reloaded, f.storage, () => {}, f.transport, { fetch })
   assert.equal(reloaded.state.rates.USD, 0.14)
 })
+test('rate refresh tries the second source when the first one fails', async () => {
+  const f = fixture(), urls = [], store = createPreviewStore()
+  const fetch = async url => { urls.push(url); if (url.includes('open.er-api.com')) return { ok: false, status: 503 }; return rateResponse({ CNY: 1, USD: 0.14 })(url) }
+  const local = await createLocal(store, f.storage, () => {}, f.transport, { fetch })
+  assert.equal((await local.refreshRates()).refreshed, true)
+  assert.deepEqual(urls, ['https://open.er-api.com/v6/latest/CNY', 'https://allratestoday.com/api/open/latest/CNY'])
+  assert.equal(store.state.rates.USD, 0.14)
+})
 test('pending custom currency keeps its manual rate when refreshed before upload', async () => {
   const f = fixture(), store = createPreviewStore()
   const local = await createLocal(store, f.storage, () => {}, f.transport, { fetch: rateResponse({ CNY: 1, ABC: 99 }) })
