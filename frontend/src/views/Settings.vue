@@ -44,7 +44,7 @@
       <section class="card sect">
         <h3 class="sh"><span class="hi" v-html="icon('globe')"></span>{{ t('settings.theme') }} / {{ t('settings.language') }}</h3>
         <label>{{ t('settings.language') }}</label>
-        <select v-model="locale" @change="changeLocale">
+        <select v-model="locale" :disabled="appearance.busy || reminder.busy" @change="changeLocale">
           <option value="zh">中文</option>
           <option value="en">English</option>
           <option value="ru">Русский</option>
@@ -53,15 +53,19 @@
         <div class="theme-picker" role="radiogroup" :aria-label="t('settings.theme')">
           <button v-for="th in themes" :key="th.v" type="button" class="th" :class="{ on: theme === th.v }"
                   role="radio" :aria-checked="theme === th.v" :title="themeName(th)"
-                  @click="theme = th.v; changeTheme()">
+                  :disabled="appearance.busy || reminder.busy" @click="theme = th.v; changeTheme()">
             <span class="sw" :style="{ background: th.bg }"><i :style="{ background: th.c }"></i></span>
             <span class="th-n">{{ themeName(th) }}</span>
           </button>
         </div>
         <label>{{ t('settings.baseCurrency') }}</label>
-        <select v-model="baseCurrency" @change="changeCurrency">
+        <select v-model="baseCurrency" :disabled="appearance.busy || reminder.busy || rateAction.busy || !currencies.length" @change="changeCurrency">
           <option v-for="c in currencies" :key="c.code" :value="c.code">{{ c.code }} {{ c.symbol }}</option>
         </select>
+        <p v-if="currencyLoad.error" class="msg err" role="alert">
+          {{ currencyLoad.error }} <button class="btn ghost sm" @click="loadCurrencies">{{ t('common.retry') }}</button>
+        </p>
+        <p v-if="appearance.error" class="msg err" role="alert">{{ appearance.error }}</p>
       </section>
 
       <!-- 提醒与预算 -->
@@ -89,7 +93,8 @@
           </select>
         </div>
         <div class="actions">
-          <button class="btn" @click="savePrefs">{{ t('settings.save') }}</button>
+          <button class="btn" :disabled="reminder.busy || appearance.busy" @click="savePrefs">{{ t('settings.save') }}</button>
+          <p v-if="reminder.error" class="msg err inline" role="alert">{{ reminder.error }}</p>
           <p v-if="prefsMsg" class="msg ok inline">
             <span class="mi" v-html="icon('check')"></span><span>{{ prefsMsg }}</span>
           </p>
@@ -130,8 +135,8 @@
         <div class="sec-row">
           <b>{{ t('sec.apiTokens') }}</b>
           <div class="inline-form">
-            <input v-model="newTokenName" :placeholder="t('sec.tokenName')" class="tk-name" />
-            <button class="btn ghost sm icon" :title="t('sec.tokenName')" :aria-label="t('sec.tokenName')" @click="createToken">
+            <input v-model="newTokenName" :disabled="tokenAction.busy" :placeholder="t('sec.tokenName')" class="tk-name" />
+            <button class="btn ghost sm icon" :disabled="tokensBusy || !newTokenName.trim()" :title="t('sec.tokenName')" :aria-label="t('sec.tokenName')" @click="createToken">
               <span v-html="icon('plus')"></span>
             </button>
           </div>
@@ -140,13 +145,17 @@
           <p class="msg ok"><span class="mi" v-html="icon('check')"></span><span>{{ t('sec.tokenOnce') }}</span></p>
           <code class="code">{{ createdToken }}</code>
         </div>
+        <p v-if="tokenAction.error" class="msg err" role="alert">{{ tokenAction.error }}</p>
+        <p v-if="tokenLoad.error" class="msg err" role="alert">
+          {{ tokenLoad.error }} <button class="btn ghost sm" :disabled="tokensBusy" @click="loadTokens">{{ t('common.retry') }}</button>
+        </p>
         <ul v-if="tokens.length" class="item-list">
           <li v-for="tk in tokens" :key="tk.id">
             <div class="il-main">
               <b>{{ tk.name }}</b>
               <span class="muted">{{ fmtTime(tk.created_at) }} · {{ tk.last_used_at ? fmtTime(tk.last_used_at) : t('sec.neverUsed') }}</span>
             </div>
-            <button class="btn ghost danger sm icon" :aria-label="t('sec.revoke')" :title="t('sec.revoke')" @click="revokeToken(tk.id)">
+            <button class="btn ghost danger sm icon" :disabled="tokensBusy" :aria-label="t('sec.revoke')" :title="t('sec.revoke')" @click="revokeToken(tk.id)">
               <span v-html="icon('x')"></span>
             </button>
           </li>
@@ -163,20 +172,21 @@
       <section class="card sect">
         <div class="sh-row">
           <h3 class="sh"><span class="hi" v-html="icon('trending')"></span>{{ t('settings.rateTable') }}（{{ rates.base }}）</h3>
-          <button class="btn ghost sm" @click="refreshRates"><span v-html="icon('renew')"></span>{{ t('settings.refreshRates') }}</button>
+          <button class="btn ghost sm" :disabled="rateAction.busy || appearance.busy" @click="refreshRates"><span v-html="icon('renew')"></span>{{ t('settings.refreshRates') }}</button>
         </div>
         <p class="muted desc">
           {{ t('settings.rateTip', { base: rates.base }) }}
           <span v-if="rates.updated_at"> · {{ t('settings.updatedAt') }} {{ fmtTime(rates.updated_at) }}</span>
           <span v-if="rateMsg" class="rate-msg"> · {{ rateMsg }}</span>
         </p>
+        <p v-if="rateAction.error" class="msg err" role="alert">{{ rateAction.error }}</p>
         <div v-if="rates.items.length" class="rate-grid">
           <div v-for="r in rates.items" :key="r.code" class="rate">
             <div class="rate-code">{{ r.symbol }} {{ r.code }}</div>
             <div class="rate-val tabular">1 = {{ r.per_unit_in_base }} <span class="muted">{{ rates.base }}</span></div>
           </div>
         </div>
-        <p v-else class="muted hint">{{ t('settings.noRates') }}</p>
+        <p v-else-if="!rateAction.error && !rateAction.busy" class="muted hint">{{ t('settings.noRates') }}</p>
       </section>
 
       <!-- 日历订阅 (.ics) -->
@@ -184,12 +194,13 @@
         <h3 class="sh"><span class="hi" v-html="icon('calendar')"></span>{{ t('cal.title') }}</h3>
         <p class="muted desc">{{ t('cal.tip') }}</p>
         <div class="actions">
-          <button class="btn ghost" @click="loadCalUrl"><span v-html="icon('globe')"></span>{{ t('cal.get') }}</button>
-          <button v-if="calUrl" class="btn ghost" @click="copyCal"><span v-html="icon('note')"></span>{{ t('cal.copy') }}</button>
-          <button v-if="calUrl" class="btn ghost" @click="resetCal"><span v-html="icon('renew')"></span>{{ t('cal.reset') }}</button>
+          <button class="btn ghost" :disabled="calendar.busy" @click="loadCalUrl()"><span v-html="icon('globe')"></span>{{ t('cal.get') }}</button>
+          <button v-if="calUrl" class="btn ghost" :disabled="calendar.busy" @click="copyCal"><span v-html="icon('note')"></span>{{ t('cal.copy') }}</button>
+          <button v-if="calUrl" class="btn ghost" :disabled="calendar.busy" @click="resetCal"><span v-html="icon('renew')"></span>{{ t('cal.reset') }}</button>
         </div>
         <input v-if="calUrl" :value="calUrl" readonly class="cal-url" @focus="$event.target.select()" />
-        <p v-if="calMsg" class="msg neutral">{{ calMsg }}</p>
+        <p v-if="calendar.error" class="msg err" role="alert">{{ calendar.error }}</p>
+        <p v-else-if="calMsg" class="msg neutral">{{ calMsg }}</p>
       </section>
 
       <!-- 数据备份与恢复 -->
@@ -235,9 +246,10 @@
         <p class="muted desc">{{ t('autobk.tip') }}</p>
         <p v-if="autobk && !autobk.enabled" class="msg err">{{ t('backupAll.passwordRequired') }}</p>
         <div class="actions">
-          <button class="btn ghost sm" @click="runAutoBackup"><span v-html="icon('package')"></span>{{ t('autobk.run') }}</button>
+          <button class="btn ghost sm" :disabled="autoBackup.busy" @click="runAutoBackup"><span v-html="icon('package')"></span>{{ t('autobk.run') }}</button>
           <span class="muted hint" v-if="autobk">{{ t('autobk.keep', { n: autobk.keep }) }}</span>
         </div>
+        <p v-if="autoBackup.error" class="msg err" role="alert">{{ autoBackup.error }}</p>
         <ul v-if="autobk && autobk.files.length" class="item-list">
           <li v-for="f in autobk.files" :key="f.name">
             <div class="il-main">
@@ -246,15 +258,15 @@
             </div>
           </li>
         </ul>
-        <p v-else-if="autobk" class="muted hint">{{ t('autobk.none') }}</p>
+        <p v-else-if="autobk && !autoBackup.error" class="muted hint">{{ t('autobk.none') }}</p>
       </section>
 
       <!-- 版本与更新 -->
       <section class="card sect">
         <h3 class="sh"><span class="hi" v-html="icon('renew')"></span>{{ t('upd.title') }}</h3>
         <div class="ver-row">
-          <span class="ver">{{ t('sys.version') }} <b class="tabular">v{{ sys?.version }}</b></span>
-          <button class="btn ghost sm" :disabled="updChecking" @click="checkUpdate(true)">
+          <span class="ver">{{ t('sys.version') }} <b class="tabular">{{ sys ? 'v' + sys.version : '—' }}</b></span>
+          <button class="btn ghost sm" :disabled="updateCheck.busy" @click="checkUpdate(true)">
             <span v-html="icon('renew')"></span>{{ t('upd.check') }}
           </button>
         </div>
@@ -266,8 +278,8 @@
             <span class="mi" v-html="icon('check')"></span><span>{{ t('upd.isLatest') }}</span>
           </p>
         </template>
-        <p v-else-if="upd && upd.error" class="msg neutral">
-          <span class="mi" v-html="icon('alert')"></span><span>{{ t('upd.failed') }}</span>
+        <p v-else-if="updateCheck.error || upd?.error" class="msg err" role="alert">
+          <span class="mi" v-html="icon('alert')"></span><span>{{ updateCheck.error || t('upd.failed') }}</span>
         </p>
         <div v-if="upd && upd.update_available" class="upd-box">
           <p class="upd-how">{{ t('upd.howto') }}
@@ -292,6 +304,9 @@
           <div v-if="sys.total_users != null"><dt>{{ t('sys.totalUsers') }}</dt><dd>{{ sys.total_users }}</dd></div>
           <div v-if="sys.total_subscriptions != null"><dt>{{ t('sys.totalSubs') }}</dt><dd>{{ sys.total_subscriptions }}</dd></div>
         </dl>
+        <p v-else-if="systemLoad.error" class="msg err" role="alert">
+          {{ systemLoad.error }} <button class="btn ghost sm" @click="loadSystem">{{ t('common.retry') }}</button>
+        </p>
         <p v-else class="muted hint">{{ t('common.loading') }}</p>
       </section>
     </div>
@@ -299,7 +314,7 @@
 </template>
 
 <script setup>
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import api from '../api'
 import { useAuth } from '../stores/auth'
@@ -309,6 +324,29 @@ import { icon } from '../icons'
 
 const { t, te, locale } = useI18n()
 const auth = useAuth()
+
+function errorText(err, fallback = 'settings.actionFailed') {
+  const detail = err?.response?.data?.detail
+  if (typeof detail === 'string' && detail.trim()) return detail
+  if (Array.isArray(detail) && detail[0]?.msg) return detail[0].msg
+  return t(fallback)
+}
+
+// 每个操作单独记录状态，失败不影响其他卡片，也不会被其他卡片的成功提示覆盖。
+function useCardAction() {
+  const state = reactive({
+    busy: false, error: '',
+    async run(request, fallback) {
+      if (state.busy) return
+      state.busy = true
+      state.error = ''
+      try { await request() }
+      catch (e) { state.error = errorText(e, fallback) }
+      finally { state.busy = false }
+    }
+  })
+  return state
+}
 
 // 色板预览：bg = 该主题底色，c = 该主题操作色（与 styles/theme.css 对应）
 const themes = [
@@ -324,7 +362,11 @@ function themeName(th) { const k = 'settings.theme' + th.k; return te(k) ? t(k) 
 
 const theme = ref(auth.user?.theme || 'light')
 const baseCurrency = ref(auth.user?.base_currency || 'CNY')
+const initialLocale = locale.value
+const appearance = useCardAction()
+const currencyLoad = useCardAction()
 const currencies = ref([])
+const rateAction = useCardAction()
 const rateMsg = ref('')
 const rates = ref({ base: baseCurrency.value, updated_at: null, items: [] })
 
@@ -333,17 +375,21 @@ const pwd = reactive({ old_password: '', new_password: '' })
 const accMsg = ref('')
 const accOk = ref(false)
 const sys = ref(null)
+const systemLoad = useCardAction()
 
+const calendar = useCardAction()
 const calUrl = ref('')
 const calMsg = ref('')
 const autobk = ref(null)
+const autoBackup = useCardAction()
 
 const upd = ref(null)
-const updChecking = ref(false)
-async function checkUpdate(force = false) {
-  updChecking.value = true
-  try { upd.value = (await api.get('/api/system/version-check', { params: force === true ? { refresh: true } : {} })).data }
-  catch { /* ignore */ } finally { updChecking.value = false }
+const updateCheck = useCardAction()
+function checkUpdate(force = false) {
+  return updateCheck.run(async () => {
+    upd.value = null
+    upd.value = (await api.get('/api/system/version-check', { params: force ? { refresh: true } : {} })).data
+  }, 'upd.failed')
 }
 
 const ns = auth.user?.notify_settings || {}
@@ -357,6 +403,9 @@ const prefs = reactive({
 const twofa = reactive({ qr: '', secret: '', code: '', password: '' })
 const secMsg = ref('')
 const secOk = ref(false)
+const tokenAction = useCardAction()
+const tokenLoad = useCardAction()
+const tokensBusy = computed(() => tokenAction.busy || tokenLoad.busy)
 const tokens = ref([])
 const newTokenName = ref('')
 const createdToken = ref('')
@@ -364,7 +413,7 @@ const createdToken = ref('')
 async function twofaSetup() {
   secMsg.value = ''
   try { const { data } = await api.post('/api/me/2fa/setup', { password: twofa.password, code: twofa.code }); twofa.qr = data.qr; twofa.secret = data.secret }
-  catch (e) { secOk.value = false; secMsg.value = e.response?.data?.detail || 'Error' }
+  catch (e) { secOk.value = false; secMsg.value = errorText(e) }
 }
 async function twofaEnable() {
   try {
@@ -372,40 +421,56 @@ async function twofaEnable() {
     auth.acceptSession(data); twofa.password = ''
     twofa.qr = ''; twofa.secret = ''; twofa.code = ''
     await auth.fetchMe(); secOk.value = true; secMsg.value = t('sec.enabledOk')
-  } catch (e) { secOk.value = false; secMsg.value = e.response?.data?.detail || 'Error' }
+  } catch (e) { secOk.value = false; secMsg.value = errorText(e) }
 }
 async function twofaDisable() {
-  if (!twofa.password) return
+  if (!twofa.password) { secOk.value = false; secMsg.value = t('sec.enterPwd'); return }
   try { const { data } = await api.post('/api/me/2fa/disable', { password: twofa.password, code: twofa.code }); auth.acceptSession(data); twofa.password = ''; twofa.code = ''; await auth.fetchMe(); secOk.value = true; secMsg.value = t('sec.disabledOk') }
-  catch (e) { secOk.value = false; secMsg.value = e.response?.data?.detail || 'Error' }
+  catch (e) { secOk.value = false; secMsg.value = errorText(e) }
 }
-async function loadTokens() { try { tokens.value = (await api.get('/api/me/tokens')).data } catch { /* ignore */ } }
-async function createToken() {
+function loadTokens() {
+  return tokenLoad.run(async () => {
+    tokens.value = []
+    tokens.value = (await api.get('/api/me/tokens')).data
+  }, 'common.loadFailed')
+}
+function createToken() {
   if (!newTokenName.value.trim()) return
-  try {
+  return tokenAction.run(async () => {
     const { data } = await api.post('/api/me/tokens', { name: newTokenName.value.trim() })
-    createdToken.value = data.token; newTokenName.value = ''; loadTokens()
-  } catch (e) { secOk.value = false; secMsg.value = e.response?.data?.detail || 'Error' }
+    createdToken.value = data.token; newTokenName.value = ''
+    await loadTokens()
+  })
 }
-async function revokeToken(id) {
+function revokeToken(id) {
   if (!window.confirm(t('sec.revokeConfirm'))) return
-  try { await api.delete(`/api/me/tokens/${id}`); loadTokens() } catch { /* ignore */ }
+  return tokenAction.run(async () => {
+    await api.delete(`/api/me/tokens/${id}`)
+    await loadTokens()
+  })
 }
 
+const reminder = useCardAction()
 const prefsMsg = ref('')
+let prefsTimer
+onUnmounted(() => clearTimeout(prefsTimer))
 const weekdays = computed(() => [
   t('wk.mon'), t('wk.tue'), t('wk.wed'), t('wk.thu'), t('wk.fri'), t('wk.sat'), t('wk.sun')
 ])
-async function savePrefs() {
-  await auth.updateMe({
-    monthly_budget: prefs.monthly_budget || null,
-    notify_settings: {
-      quiet_start: prefs.quiet_start || null, quiet_end: prefs.quiet_end || null,
-      digest_enabled: prefs.digest_enabled, digest_weekday: prefs.digest_weekday
-    }
+function savePrefs() {
+  return reminder.run(async () => {
+    clearTimeout(prefsTimer)
+    prefsMsg.value = ''
+    await auth.updateMe({
+      monthly_budget: prefs.monthly_budget || null,
+      notify_settings: {
+        quiet_start: prefs.quiet_start || null, quiet_end: prefs.quiet_end || null,
+        digest_enabled: prefs.digest_enabled, digest_weekday: prefs.digest_weekday
+      }
+    })
+    prefsMsg.value = t('settings.saved')
+    prefsTimer = setTimeout(() => (prefsMsg.value = ''), 3000)
   })
-  prefsMsg.value = t('settings.saved')
-  setTimeout(() => (prefsMsg.value = ''), 3000)
 }
 
 const backupMsg = ref('')
@@ -435,7 +500,7 @@ async function exportData() {
     backupMsg.value = t('backup.exportOk')
   } catch (e) {
     backupOk.value = false
-    backupMsg.value = e.response?.data?.detail || 'Error'
+    backupMsg.value = errorText(e)
   }
 }
 
@@ -492,7 +557,7 @@ async function exportAll() {
     backupAllMsg.value = t('backupAll.exportOk', { n: data.users_count || 0 })
   } catch (e) {
     backupAllOk.value = false
-    backupAllMsg.value = e.response?.data?.detail || 'Error'
+    backupAllMsg.value = errorText(e)
   }
 }
 
@@ -523,7 +588,7 @@ async function saveAccount() {
     await api.patch('/api/me/account', { username: acc.username, email: acc.email })
     await auth.fetchMe()
     accOk.value = true; accMsg.value = t('account.accountOk')
-  } catch (e) { accOk.value = false; accMsg.value = e.response?.data?.detail || 'Error' }
+  } catch (e) { accOk.value = false; accMsg.value = errorText(e) }
 }
 async function changePwd() {
   accMsg.value = ''
@@ -532,60 +597,85 @@ async function changePwd() {
     auth.acceptSession(data)
     pwd.old_password = ''; pwd.new_password = ''
     accOk.value = true; accMsg.value = t('account.pwdOk')
-  } catch (e) { accOk.value = false; accMsg.value = e.response?.data?.detail || 'Error' }
+  } catch (e) { accOk.value = false; accMsg.value = errorText(e) }
 }
 
-async function changeLocale() {
-  localStorage.setItem('locale', locale.value)
-  await auth.updateMe({ locale: locale.value })
+function saveAppearance(key, field, fallback) {
+  return appearance.run(async () => {
+    const saved = auth.user?.[key] || fallback
+    try { await auth.updateMe({ [key]: field.value }) }
+    catch (e) {
+      field.value = saved
+      throw e
+    }
+    if (key === 'locale') localStorage.setItem('locale', field.value)
+    if (key === 'base_currency') await loadRates()
+  })
 }
-async function changeTheme() { await auth.updateMe({ theme: theme.value }) }
-async function changeCurrency() {
-  await auth.updateMe({ base_currency: baseCurrency.value })
-  loadRates()
-}
+function changeLocale() { return saveAppearance('locale', locale, initialLocale) }
+function changeTheme() { return saveAppearance('theme', theme, 'light') }
+function changeCurrency() { return saveAppearance('base_currency', baseCurrency, 'CNY') }
 
 function fmtTime(s) { return s ? new Date(s).toLocaleString() : '' }
-async function loadRates() {
-  try { rates.value = (await api.get('/api/currencies/rate-table')).data }
-  catch { /* ignore */ }
+function loadRates(refresh = false) {
+  return rateAction.run(async () => {
+    rateMsg.value = ''
+    if (refresh) await api.post('/api/currencies/rates/refresh')
+    rates.value = (await api.get('/api/currencies/rate-table')).data
+    if (refresh) rateMsg.value = t('settings.ratesUpdated')
+  }, refresh ? 'settings.actionFailed' : 'common.loadFailed')
 }
-async function refreshRates() {
-  try {
-    await api.post('/api/currencies/rates/refresh')
-    rateMsg.value = t('settings.ratesUpdated')
-    await loadRates()
-  } catch (e) { rateMsg.value = e.response?.data?.detail || 'Error' }
-}
+function refreshRates() { return loadRates(true) }
 
-async function loadCalUrl(reset = false) {
-  calMsg.value = ''
-  try {
-    const { data } = await api.get('/api/calendar/token', { params: reset === true ? { reset: true } : {} })
+function loadCalUrl(reset = false) {
+  return calendar.run(async () => {
+    calMsg.value = ''
+    const { data } = await api.get('/api/calendar/token', { params: reset ? { reset: true } : {} })
     calUrl.value = window.location.origin + data.path
-  } catch (e) { calMsg.value = e.response?.data?.detail || 'Error' }
+    if (reset) calMsg.value = t('cal.resetOk')
+  })
 }
-function resetCal() { loadCalUrl(true).then(() => { calMsg.value = t('cal.resetOk') }) }
-async function copyCal() {
-  try { await navigator.clipboard.writeText(calUrl.value); calMsg.value = t('cal.copied') }
-  catch { calMsg.value = calUrl.value }
-}
-
-async function loadAutoBackups() {
-  try { autobk.value = (await api.get('/api/backup/auto')).data } catch { /* 非管理员忽略 */ }
-}
-async function runAutoBackup() {
-  try { const { data } = await api.post('/api/backup/auto/run'); if (data.skipped) { backupAllOk.value = false; backupAllMsg.value = data.skipped }; await loadAutoBackups() }
-  catch (e) { calMsg.value = e.response?.data?.detail || 'Error' }
+function resetCal() { return loadCalUrl(true) }
+function copyCal() {
+  return calendar.run(async () => {
+    calMsg.value = ''
+    await navigator.clipboard.writeText(calUrl.value)
+    calMsg.value = t('cal.copied')
+  }, 'settings.copyFailed')
 }
 
-onMounted(async () => {
-  currencies.value = (await api.get('/api/currencies')).data
-  sys.value = (await api.get('/api/system/info')).data
+function loadAutoBackups(run = false) {
+  return autoBackup.run(async () => {
+    if (run) {
+      const { data } = await api.post('/api/backup/auto/run')
+      if (data.skipped) { autoBackup.error = data.skipped; return }
+    }
+    autobk.value = (await api.get('/api/backup/auto')).data
+  }, run ? 'settings.actionFailed' : 'common.loadFailed')
+}
+function runAutoBackup() { return loadAutoBackups(true) }
+
+function loadCurrencies() {
+  return currencyLoad.run(async () => {
+    currencies.value = (await api.get('/api/currencies')).data
+  }, 'common.loadFailed')
+}
+function loadSystem() {
+  return systemLoad.run(async () => {
+    sys.value = (await api.get('/api/system/info')).data
+  }, 'common.loadFailed')
+}
+
+watch(() => auth.user?.is_admin, admin => {
+  if (admin) loadAutoBackups()
+}, { immediate: true })
+
+onMounted(() => {
+  loadCurrencies()
+  loadSystem()
   loadRates()
   loadTokens()
   checkUpdate()
-  if (auth.user?.is_admin) loadAutoBackups()
 })
 </script>
 

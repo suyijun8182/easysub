@@ -4,10 +4,12 @@
       <div>
         <h1>{{ t('reports.title') }}</h1>
       </div>
-      <button class="btn ghost" type="button" @click="exportCsv">
+      <button class="btn ghost" type="button" :disabled="csv.status === 'pending'" @click="csv.run()">
         <span class="ico" v-html="icon('download')"></span>{{ t('reports.exportCsv') }}
       </button>
     </div>
+
+    <p v-if="csv.status === 'failed'" class="err" role="alert">{{ t('reports.exportFailed') }}</p>
 
     <div class="tabs-scroll">
       <div class="seg" role="tablist">
@@ -21,25 +23,37 @@
     <!-- 总览（图表） -->
     <div v-if="active === 'overview'">
       <div class="card stats">
-        <div class="stat">
-          <div class="stat-l">{{ t('reports.monthlyTotal') }}</div>
-          <div class="stat-v num"><small>{{ cur }}</small> {{ (insights.monthly_total || 0).toFixed(2) }}</div>
+        <template v-if="insights">
+          <div class="stat">
+            <div class="stat-l">{{ t('reports.monthlyTotal') }}</div>
+            <div class="stat-v num"><small>{{ cur }}</small> {{ (insights.monthly_total || 0).toFixed(2) }}</div>
+          </div>
+          <div class="stat">
+            <div class="stat-l">{{ t('reports.yearlyTotal') }}</div>
+            <div class="stat-v num"><small>{{ cur }}</small> {{ ((insights.monthly_total || 0) * 12).toFixed(2) }}</div>
+          </div>
+        </template>
+        <div v-else class="stat pair">
+          <div class="stat-l">{{ t('reports.monthlyTotal') }} · {{ t('reports.yearlyTotal') }}</div>
+          <LoadState :resource="overview" />
         </div>
-        <div class="stat">
-          <div class="stat-l">{{ t('reports.yearlyTotal') }}</div>
-          <div class="stat-v num"><small>{{ cur }}</small> {{ ((insights.monthly_total || 0) * 12).toFixed(2) }}</div>
-        </div>
-        <div class="stat">
-          <div class="stat-l">{{ t('reports.recurringSubs') }}</div>
-          <div class="stat-v num">{{ recurringCount }}</div>
-        </div>
-        <div class="stat">
-          <div class="stat-l">{{ t('reports.permanentTotal') }}</div>
-          <div class="stat-v num"><small>{{ cur }}</small> {{ (detail.one_time_total || 0).toFixed(2) }}</div>
+        <template v-if="detail">
+          <div class="stat">
+            <div class="stat-l">{{ t('reports.recurringSubs') }}</div>
+            <div class="stat-v num">{{ recurringCount }}</div>
+          </div>
+          <div class="stat">
+            <div class="stat-l">{{ t('reports.permanentTotal') }}</div>
+            <div class="stat-v num"><small>{{ cur }}</small> {{ (detail.one_time_total || 0).toFixed(2) }}</div>
+          </div>
+        </template>
+        <div v-else class="stat pair">
+          <div class="stat-l">{{ t('reports.recurringSubs') }} · {{ t('reports.permanentTotal') }}</div>
+          <LoadState :resource="details" />
         </div>
       </div>
 
-      <div class="grid two">
+      <div v-if="insights" class="grid two">
         <div class="card">
           <h3>{{ t('reports.byCategory') }}</h3>
           <div v-if="segments.length" class="donut-wrap">
@@ -89,10 +103,15 @@
 
     <!-- 支出洞察 -->
     <div v-else-if="active === 'insights'">
+      <div v-if="!categories.data" class="card">
+        <h3>{{ t('reports.category') }}</h3>
+        <LoadState :resource="categories" />
+      </div>
       <div class="card">
         <h3 class="sh"><span class="ico" v-html="icon('trending')"></span>{{ t('reports.ranking') }}</h3>
-        <div class="ledger">
-          <div v-for="(s, i) in ranking" :key="s.id" class="lr">
+        <LoadState v-if="!ranking.data" :resource="ranking" />
+        <div v-else class="ledger">
+          <div v-for="(s, i) in ranking.data" :key="s.id" class="lr">
             <div class="lr-row">
               <span class="lr-rank num">{{ i + 1 }}</span>
               <SubIcon :icon="s.icon" :name="s.name" :size="32" />
@@ -108,15 +127,16 @@
             </div>
             <div class="lr-bar"><i :style="{ width: rankW(s) + '%' }"></i></div>
           </div>
-          <div v-if="!ranking.length" class="empty sm">{{ t('reports.empty') }}</div>
+          <div v-if="!ranking.data.length" class="empty sm">{{ t('reports.empty') }}</div>
         </div>
       </div>
 
       <div class="grid two">
         <div class="card">
           <h3 class="sh"><span class="ico" v-html="icon('clock')"></span>{{ t('reports.upcoming') }}</h3>
-          <div class="ledger">
-            <div v-for="s in upcoming" :key="s.id" class="lr-row">
+          <LoadState v-if="!upcoming.data" :resource="upcoming" />
+          <div v-else class="ledger">
+            <div v-for="s in upcoming.data" :key="s.id" class="lr-row">
               <SubIcon :icon="s.icon" :name="s.name" :size="32" />
               <div class="lr-main">
                 <div class="lr-name">{{ s.name }}</div>
@@ -128,13 +148,14 @@
                 <span class="tag num" :class="statusOf(s)">{{ s.next_renewal_date }}</span>
               </div>
             </div>
-            <div v-if="!upcoming.length" class="empty sm">{{ t('reports.empty') }}</div>
+            <div v-if="!upcoming.data.length" class="empty sm">{{ t('reports.empty') }}</div>
           </div>
         </div>
         <div class="card">
           <h3 class="sh"><span class="ico" v-html="icon('alert')"></span>{{ t('reports.expired') }}</h3>
-          <div class="ledger">
-            <div v-for="s in expired" :key="s.id" class="lr-row">
+          <LoadState v-if="!expired.data" :resource="expired" />
+          <div v-else class="ledger">
+            <div v-for="s in expired.data" :key="s.id" class="lr-row">
               <SubIcon :icon="s.icon" :name="s.name" :size="32" />
               <div class="lr-main">
                 <div class="lr-name">{{ s.name }}</div>
@@ -146,15 +167,16 @@
                 <span class="tag late num">{{ s.next_renewal_date }}</span>
               </div>
             </div>
-            <div v-if="!expired.length" class="empty sm">{{ t('reports.empty') }}</div>
+            <div v-if="!expired.data.length" class="empty sm">{{ t('reports.empty') }}</div>
           </div>
         </div>
       </div>
 
       <div class="card">
         <h3 class="sh"><span class="ico" v-html="icon('package')"></span>{{ t('reports.oneTime') }}</h3>
-        <div class="ledger">
-          <div v-for="s in oneTime" :key="s.id" class="lr-row">
+        <LoadState v-if="!oneTime.data" :resource="oneTime" />
+        <div v-else class="ledger">
+          <div v-for="s in oneTime.data" :key="s.id" class="lr-row">
             <SubIcon :icon="s.icon" :name="s.name" :size="32" />
             <div class="lr-main">
               <div class="lr-name">{{ s.name }}<span v-if="s.plan" class="lr-plan"> · {{ s.plan }}</span></div>
@@ -166,14 +188,15 @@
               <div class="lr-date num" :title="t('sub.startDate')">{{ s.start_date }}</div>
             </div>
           </div>
-          <div v-if="!oneTime.length" class="empty sm">{{ t('reports.empty') }}</div>
+          <div v-if="!oneTime.data.length" class="empty sm">{{ t('reports.empty') }}</div>
         </div>
       </div>
     </div>
 
     <!-- 分类明细 -->
     <div v-else-if="active === 'categoryDetail'">
-      <div class="grid two">
+      <div v-if="!detail" class="card"><LoadState :resource="details" /></div>
+      <div v-else class="grid two">
         <div class="card">
           <h3 class="sh split">
             <span class="sh"><span class="ico" v-html="icon('renew')"></span>{{ t('reports.recurringSubs') }}</span>
@@ -214,8 +237,9 @@
     <!-- 近期付款 -->
     <div v-else class="card">
       <h3 class="sh"><span class="ico" v-html="icon('wallet')"></span>{{ t('reports.recentPayments') }}</h3>
-      <div class="ledger">
-        <div v-for="p in payments" :key="p.id + '-' + p.date" class="lr-row">
+      <LoadState v-if="!payments.data" :resource="payments" />
+      <div v-else class="ledger">
+        <div v-for="p in payments.data" :key="p.id + '-' + p.date" class="lr-row">
           <SubIcon :icon="p.icon" :name="p.name" :size="32" />
           <div class="lr-main">
             <div class="lr-name">{{ p.name }}<span v-if="p.plan" class="lr-plan"> · {{ p.plan }}</span></div>
@@ -227,20 +251,22 @@
             <div class="lr-date num">{{ p.date }}</div>
           </div>
         </div>
-        <div v-if="!payments.length" class="empty sm">{{ t('reports.empty') }}</div>
+        <div v-if="!payments.data.length" class="empty sm">{{ t('reports.empty') }}</div>
       </div>
     </div>
   </div>
 </template>
 
 <script setup>
-import { computed, inject, onMounted, ref, watch } from 'vue'
+import { computed, inject, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import api from '../api'
 import { useAuth } from '../stores/auth'
 import { icon } from '../icons'
 import { statusOf } from '../lifeline'
 import SubIcon from '../components/SubIcon.vue'
+import LoadState from '../components/LoadState.vue'
+import { useAction, useResource } from '../load-resource.js'
 
 const { t } = useI18n()
 const androidPreview = inject('preview', null)
@@ -249,18 +275,24 @@ const tabs = ['overview', 'insights', 'categoryDetail', 'recentPayments']
 const active = ref('overview')
 const cur = auth.user?.base_currency || 'CNY'
 
-const insights = ref({ breakdown: [] })
-const detail = ref({ recurring: [], one_time: [] })
-const ranking = ref([])
-const oneTime = ref([])
-const upcoming = ref([])
-const expired = ref([])
-const payments = ref([])
-const cats = ref([])
+function report(path) {
+  return useResource(async () => (await api.get('/api/reports/' + path)).data)
+}
+const overview = report('insights')
+const details = report('category-detail')
+const insights = computed(() => overview.data)
+const detail = computed(() => details.data)
+const ranking = report('ranking')
+const oneTime = report('one-time')
+const upcoming = report('upcoming')
+const expired = report('expired')
+const payments = useResource(async () => (await api.get('/api/reports/recent-payments')).data.items)
+const categories = useResource(async () => (await api.get('/api/categories')).data)
 
 function catName(id) {
   if (id == null) return t('sub.uncategorized')
-  const c = cats.value.find((x) => x.id === id)
+  if (!categories.data) return ''
+  const c = categories.data.find((x) => x.id === id)
   return c ? c.name : t('sub.uncategorized')
 }
 
@@ -284,52 +316,27 @@ const donutStyle = computed(() => {
 })
 const maxMonthly = computed(() => Math.max(1, ...(insights.value.breakdown || []).map((b) => b.monthly)))
 function barW(b) { return Math.round((b.monthly / maxMonthly.value) * 100) }
-const maxRank = computed(() => Math.max(0.01, ...ranking.value.map((s) => s.amount_in_base || 0)))
+const maxRank = computed(() => Math.max(0.01, ...ranking.data.map((s) => s.amount_in_base || 0)))
 function rankW(s) { return Math.max(1, Math.round(((s.amount_in_base || 0) / maxRank.value) * 100)) }
 const recurringCount = computed(() => (detail.value.recurring || []).reduce((a, r) => a + r.count, 0))
 
-async function loadOverview() {
-  const [ins, det] = await Promise.all([
-    api.get('/api/reports/insights'),
-    api.get('/api/reports/category-detail')
-  ])
-  insights.value = ins.data
-  detail.value = det.data
+const sections = {
+  overview: [overview, details],
+  insights: [ranking, oneTime, upcoming, expired, categories],
+  categoryDetail: [details],
+  recentPayments: [payments]
 }
-async function loadInsights() {
-  const [r, o, u, e] = await Promise.all([
-    api.get('/api/reports/ranking'),
-    api.get('/api/reports/one-time'),
-    api.get('/api/reports/upcoming'),
-    api.get('/api/reports/expired')
-  ])
-  ranking.value = r.data; oneTime.value = o.data; upcoming.value = u.data; expired.value = e.data
-}
-async function loadDetail() { detail.value = (await api.get('/api/reports/category-detail')).data }
-async function loadPayments() { payments.value = (await api.get('/api/reports/recent-payments')).data.items }
+watch(active, tab => {
+  sections[tab].forEach(section => section.load())
+}, { immediate: true })
 
-function loadActive() {
-  if (active.value === 'overview') loadOverview()
-  else if (active.value === 'insights') loadInsights()
-  else if (active.value === 'categoryDetail') loadDetail()
-  else loadPayments()
-}
-
-async function exportCsv() {
-  try {
-    const { data } = await api.get('/api/reports/export.csv', { responseType: 'text' })
-    const blob = new Blob([data], { type: 'text/csv;charset=utf-8' })
-    const url = URL.createObjectURL(blob)
-    const a = document.createElement('a')
-    a.href = url; a.download = 'easysub-report.csv'
-    document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url)
-  } catch { /* ignore */ }
-}
-
-watch(active, loadActive)
-onMounted(async () => {
-  cats.value = (await api.get('/api/categories').catch(() => ({ data: [] }))).data || []
-  loadActive()
+const csv = useAction(async () => {
+  const { data } = await api.get('/api/reports/export.csv', { responseType: 'text' })
+  const blob = new Blob([data], { type: 'text/csv;charset=utf-8' })
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url; a.download = 'easysub-report.csv'
+  document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url)
 })
 </script>
 
@@ -353,6 +360,8 @@ onMounted(async () => {
 /* ---------- 指标条 ---------- */
 .stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); padding: 0; }
 .stat { padding: 18px 20px; border-left: 1px solid var(--border); min-width: 0; }
+.err { color: var(--late); }
+.stat.pair { grid-column: span 2; }
 .stat:first-child { border-left: none; }
 .stat-l { font-size: 13px; color: var(--text-soft); }
 .stat-v { font-size: 24px; font-weight: 650; letter-spacing: -.02em; margin-top: 4px; white-space: nowrap;

@@ -1,9 +1,11 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import axios from 'axios'
+// 离线提示必须随入口一起加载，否则断网时无法再请求这个页面的 JS 和 CSS。
+import Setup from '../views/Setup.vue'
 
 const routes = [
-  { path: '/setup', component: () => import('../views/Setup.vue'), meta: { guest: true, setup: true } },
-  { path: '/offline', component: () => import('../views/Setup.vue'), props: { offline: true }, meta: { guest: true, offline: true } },
+  { path: '/setup', component: Setup, meta: { guest: true, setup: true } },
+  { path: '/offline', component: Setup, props: { offline: true }, meta: { guest: true, offline: true } },
   { path: '/login', component: () => import('../views/Login.vue'), meta: { guest: true } },
   {
     path: '/',

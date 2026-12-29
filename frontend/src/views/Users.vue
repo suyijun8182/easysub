@@ -2,17 +2,23 @@
   <div class="users-page">
     <div class="page-head">
       <h1>{{ t('admin.title') }}</h1>
-      <button class="btn" @click="openNew"><span class="bi" v-html="icon('plus')"></span>{{ t('admin.createUser') }}</button>
+      <button class="btn" :disabled="busy || users.loading" @click="act('createUser')"><span class="bi" v-html="icon('plus')"></span>{{ t('admin.createUser') }}</button>
     </div>
 
-    <div class="seg tabs">
+    <div v-if="!users.loading && !users.failed" class="seg tabs">
       <button :class="{ on: tab === 'pending' }" @click="tab = 'pending'">
         {{ t('admin.pendingTab', { n: pendingUsers.length }) }}
       </button>
       <button :class="{ on: tab === 'all' }" @click="tab = 'all'">{{ t('admin.allTab') }}</button>
     </div>
 
-    <div class="card list-card">
+    <p v-if="users.loading" class="muted" role="status">{{ t('common.loading') }}</p>
+    <div v-else-if="users.failed" class="card empty">
+      <p class="note late" role="alert">{{ t('common.loadFailed') }}</p>
+      <button class="btn" :disabled="busy" @click="load">{{ t('common.retry') }}</button>
+    </div>
+    <div v-else class="card list-card">
+      <p v-if="error && !dialog" class="note late" role="alert">{{ error }}</p>
       <div class="table-wrap">
         <table class="u-table">
           <thead>
@@ -49,17 +55,17 @@
               <td class="c-date" :data-label="t('admin.created')">{{ fmt(u.created_at) }}</td>
               <td class="c-acts">
                 <div class="acts">
-                  <button v-if="!u.is_approved" class="btn sm" @click="approve(u)">
+                  <button v-if="!u.is_approved" class="btn sm" :disabled="busy" @click="act('approve', u)">
                     <span class="bi" v-html="icon('check')"></span>{{ t('admin.approve') }}
                   </button>
-                  <button class="btn sm ghost" @click="toggleAdmin(u)">
+                  <button class="btn sm ghost" :disabled="busy" @click="act(u.is_admin ? 'revokeAdmin' : 'makeAdmin', u)">
                     {{ u.is_admin ? t('admin.revokeAdmin') : t('admin.makeAdmin') }}
                   </button>
-                  <button class="btn sm ghost" @click="toggleActive(u)">
+                  <button class="btn sm ghost" :disabled="busy" @click="act(u.is_active ? 'disable' : 'enable', u)">
                     {{ u.is_active ? t('admin.disable') : t('admin.enable') }}
                   </button>
-                  <button class="btn sm ghost" @click="resetPwd(u)">{{ t('admin.resetPwd') }}</button>
-                  <button class="btn sm danger ghost" @click="remove(u)">
+                  <button class="btn sm ghost" :disabled="busy" @click="act('resetPwd', u)">{{ t('admin.resetPwd') }}</button>
+                  <button class="btn sm danger ghost" :disabled="busy" @click="act('deleteUser', u)">
                     <span class="bi" v-html="icon('trash')"></span>{{ t('sub.delete') }}
                   </button>
                 </div>
@@ -72,28 +78,34 @@
         <span class="empty-i" v-html="icon('users')"></span>
         <b>{{ tab === 'pending' ? t('admin.noPending') : t('reports.empty') }}</b>
       </div>
-      <p v-if="err" class="note late" role="alert">{{ err }}</p>
     </div>
 
-    <div v-if="showForm" class="modal-mask" @click.self="showForm = false">
-      <div class="modal" style="width:420px">
-        <h3>{{ t('admin.createUser') }}</h3>
-        <label for="nu-name">{{ t('admin.username') }}</label>
-        <input id="nu-name" v-model="form.username" autocomplete="off" />
-        <label for="nu-email">{{ t('admin.email') }}</label>
-        <input id="nu-email" v-model="form.email" type="email" autocomplete="off" />
-        <label for="nu-pwd">{{ t('admin.password') }}</label>
-        <input id="nu-pwd" v-model="form.password" type="password" autocomplete="new-password" />
-        <label class="rb">
-          <input type="checkbox" v-model="form.is_admin" /> {{ t('admin.admin') }}
+    <BaseModal v-if="dialog" style="width:420px" @close="close" v-slot="{ titleId }">
+      <h3 :id="titleId">{{ t('admin.' + dialog.action) }}</h3>
+      <form @submit.prevent="submit">
+        <template v-if="dialog.action === 'createUser'">
+          <label for="nu-name">{{ t('admin.username') }}</label>
+          <input id="nu-name" v-model="dialog.form.username" required autocomplete="off" :disabled="busy" />
+          <label for="nu-email">{{ t('admin.email') }}</label>
+          <input id="nu-email" v-model="dialog.form.email" required type="email" autocomplete="off" :disabled="busy" />
+        </template>
+        <p v-else class="consequence">{{ t('admin.' + dialog.action + 'Hint', { name: dialog.user.username }) }}</p>
+        <template v-if="dialog.form">
+          <label for="nu-pwd">{{ dialog.action === 'resetPwd' ? t('account.newPwd') : t('admin.password') }}</label>
+          <input id="nu-pwd" v-model="dialog.form.password" type="password" autocomplete="new-password" :disabled="busy" />
+        </template>
+        <label v-if="dialog.action === 'createUser'" class="rb">
+          <input type="checkbox" v-model="dialog.form.is_admin" :disabled="busy" /> {{ t('admin.admin') }}
         </label>
-        <p v-if="formErr" class="note late m" role="alert">{{ formErr }}</p>
+        <p v-if="error" class="note late m" role="alert">{{ error }}</p>
         <div class="row m-acts">
-          <button class="btn ghost" @click="showForm = false">{{ t('admin.cancel') }}</button>
-          <button class="btn" @click="create">{{ t('admin.create') }}</button>
+          <button type="button" class="btn ghost" :disabled="busy" @click="close">{{ t('admin.cancel') }}</button>
+          <button class="btn" :class="{ danger: dialog.action === 'deleteUser' }" :disabled="busy">
+            {{ dialog.action === 'createUser' ? t('admin.create') : t('common.confirm') }}
+          </button>
         </div>
-      </div>
-    </div>
+      </form>
+    </BaseModal>
   </div>
 </template>
 
@@ -102,58 +114,24 @@ import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { icon } from '../icons'
 import api from '../api'
+import BaseModal from '../components/BaseModal.vue'
+import { useResource } from '../load-resource.js'
+import { useUserActions } from '../user-actions.js'
 
 const { t } = useI18n()
-const users = ref([])
-const err = ref('')
+const users = useResource(async () => (await api.get('/api/admin/users')).data)
+const { dialog, busy, error, act, close, submit } = useUserActions(api, load, t)
 const tab = ref('pending')
-const showForm = ref(false)
-const formErr = ref('')
-const form = ref({ username: '', email: '', password: '', is_admin: false })
 
 function fmt(s) { return s ? new Date(s).toLocaleDateString() : '' }
 
-const pendingUsers = computed(() => users.value.filter((u) => !u.is_approved))
-const shown = computed(() => (tab.value === 'pending' ? pendingUsers.value : users.value))
+const pendingUsers = computed(() => users.data.filter((u) => !u.is_approved))
+const shown = computed(() => (tab.value === 'pending' ? pendingUsers.value : users.data))
 
 async function load() {
-  err.value = ''
-  try {
-    users.value = (await api.get('/api/admin/users')).data
-    // 没有待审核用户时默认展示全部，避免空白
-    if (tab.value === 'pending' && !pendingUsers.value.length) tab.value = 'all'
-  } catch (e) { err.value = e.response?.data?.detail || 'Error' }
-}
-
-function openNew() {
-  form.value = { username: '', email: '', password: '', is_admin: false }
-  formErr.value = ''; showForm.value = true
-}
-async function create() {
-  formErr.value = ''
-  try {
-    await api.post('/api/admin/users', form.value)
-    showForm.value = false; load()
-  } catch (e) { formErr.value = e.response?.data?.detail || 'Error' }
-}
-
-async function patch(u, body) {
-  err.value = ''
-  try { await api.patch(`/api/admin/users/${u.id}`, body); load() }
-  catch (e) { err.value = e.response?.data?.detail || 'Error' }
-}
-const approve = (u) => patch(u, { is_approved: true })
-const toggleAdmin = (u) => patch(u, { is_admin: !u.is_admin })
-const toggleActive = (u) => patch(u, { is_active: !u.is_active })
-function resetPwd(u) {
-  const pwd = prompt(t('admin.resetPwdPrompt'))
-  if (pwd) patch(u, { password: pwd })
-}
-async function remove(u) {
-  if (!confirm(t('admin.confirmDelete'))) return
-  err.value = ''
-  try { await api.delete(`/api/admin/users/${u.id}`); load() }
-  catch (e) { err.value = e.response?.data?.detail || 'Error' }
+  await users.load()
+  // 没有待审核用户时默认展示全部，避免空白
+  if (users.data && tab.value === 'pending' && !pendingUsers.value.length) tab.value = 'all'
 }
 
 onMounted(load)
@@ -184,6 +162,7 @@ onMounted(load)
   overflow-wrap: anywhere; }
 .note.m { margin: 12px 0 0; }
 .note.late { background: var(--late-soft); color: var(--late); }
+.consequence { font-size: 14px; line-height: 1.6; overflow-wrap: anywhere; }
 
 .rb { display: flex; align-items: center; gap: 8px; width: auto; margin: 14px 0 0; min-height: 40px;
   color: var(--text); cursor: pointer; }

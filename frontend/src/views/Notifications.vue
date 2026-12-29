@@ -2,12 +2,19 @@
   <div class="notify-page">
     <div class="page-head">
       <h1>{{ t('notify.title') }}</h1>
-      <button class="btn" @click="runScan"><span v-html="icon('send')"></span>{{ t('notify.runScan') }}</button>
+      <button class="btn" :disabled="scan.status === 'pending'" @click="scan.run()">
+        <span v-html="icon('send')"></span>{{ t(scan.status === 'pending' ? 'notify.scanning' : 'notify.runScan') }}
+      </button>
     </div>
+    <p v-if="scan.status === 'failed'" class="err" role="alert">{{ t('notify.scanFailed') }}</p>
+    <p v-else-if="scan.status === 'success'" :class="{ err: deliveryFailed }" role="status">
+      {{ t(deliveryFailed ? 'notify.scanPartial' : 'notify.scanDone') }}
+    </p>
 
     <div class="card list-card">
-      <div v-if="logs.length" class="n-list">
-        <div v-for="l in logs" :key="l.id" class="n-row">
+      <div v-if="logs.loading || logs.failed" class="n-row"><LoadState :resource="logs" /></div>
+      <div v-else-if="logs.data.length" class="n-list">
+        <div v-for="l in logs.data" :key="l.id" class="n-row">
           <div class="n-top">
             <span class="tag" :class="l.status === 'sent' ? 'ok' : 'late'">
               {{ l.status === 'sent' ? t('notify.sent') : t('notify.failed') }}
@@ -32,20 +39,27 @@ import { onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { icon } from '../icons'
 import api from '../api'
+import { useAction, useResource } from '../load-resource.js'
+import LoadState from '../components/LoadState.vue'
 
 const { t } = useI18n()
-const logs = ref([])
+const logs = useResource(async () => (await api.get('/api/notifications/logs')).data)
+const deliveryFailed = ref(false)
+const scan = useAction(async () => {
+  const { data } = await api.post('/api/notifications/run-scan')
+  if (data?.skipped) throw new Error(data.skipped)
+  deliveryFailed.value = data?.failed > 0
+  logs.load()
+})
 
 function fmt(s) { return s ? new Date(s).toLocaleString() : '' }
 
-async function load() { logs.value = (await api.get('/api/notifications/logs')).data }
-async function runScan() { await api.post('/api/notifications/run-scan'); load() }
-
-onMounted(load)
+onMounted(logs.load)
 </script>
 
 <style scoped>
 .notify-page { min-width: 0; }
+.err { color: var(--late); }
 .btn span { display: inline-flex; }
 .list-card { padding: 4px 0; }
 .n-row { padding: 14px 20px; border-bottom: 1px solid var(--border); min-width: 0; }

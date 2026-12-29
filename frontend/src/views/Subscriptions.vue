@@ -417,7 +417,7 @@
 
         <p v-if="formErr" ref="formErrEl" class="err" role="alert" tabindex="-1">{{ formErr }}</p>
         <div class="row" style="justify-content:flex-end;margin-top:16px">
-          <button class="btn ghost" @click="closeForm">{{ t('sub.cancel') }}</button>
+          <button class="btn ghost" :disabled="saving" @click="closeForm">{{ t('sub.cancel') }}</button>
           <button class="btn" :disabled="saving || formOptionsLoading" @click="save">{{ t('sub.save') }}</button>
         </div>
     </BaseModal>
@@ -455,6 +455,7 @@
 
 <script setup>
 import { addCycle, initialAnchor, todayYMD } from '../billing-date.js'
+import { canExitSubscription, subscriptionSnapshot } from '../subscription-form.js'
 import { computed, inject, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
 import { consumeEditRequest } from '../android-preview/ui-behavior.js'
@@ -494,13 +495,6 @@ const androidPreview = inject('preview', null)
 const previewRevision = inject('previewRevision', null)
 const route = useRoute()
 const router = useRouter()
-let initialForm = ''
-function confirmFormExit() {
-  return !androidPreview || !showForm.value || formSnapshot() === initialForm || window.confirm(t('mobile.unsaved'))
-}
-function closeForm() { if (confirmFormExit()) showForm.value = false }
-onBeforeRouteLeave(() => confirmFormExit())
-onBeforeRouteUpdate(() => confirmFormExit())
 const formErr = ref('')
 const formErrEl = ref(null)
 const saving = ref(false)
@@ -509,7 +503,36 @@ const newMember = ref('')
 const iconUrl = ref('')
 const bundleMode = ref('none')
 const newBundleName = ref('')
-function formSnapshot() { return JSON.stringify({ form: form.value, bundleMode: bundleMode.value, newBundleName: newBundleName.value, newMember: newMember.value, iconUrl: iconUrl.value }) }
+let initialForm = ''
+function formSnapshot() {
+  return subscriptionSnapshot({
+    form: form.value, bundleMode: bundleMode.value, newBundleName: newBundleName.value,
+    newMember: newMember.value, iconUrl: iconUrl.value
+  })
+}
+function canExitForm(confirmDiscard) {
+  return canExitSubscription({
+    open: showForm.value, saving: saving.value, initial: initialForm, current: formSnapshot()
+  }, confirmDiscard)
+}
+function confirmFormExit() {
+  return canExitForm(() => window.confirm(t('common.unsaved')))
+}
+function closeForm() { if (confirmFormExit()) showForm.value = false }
+onBeforeRouteLeave(confirmFormExit)
+onBeforeRouteUpdate(confirmFormExit)
+if (!androidPreview) {
+  watch(showForm, (open, _, onCleanup) => {
+    if (!open) return
+    const beforeUnload = event => {
+      if (canExitForm()) return
+      event.preventDefault()
+      event.returnValue = ''
+    }
+    window.addEventListener('beforeunload', beforeUnload)
+    onCleanup(() => window.removeEventListener('beforeunload', beforeUnload))
+  })
+}
 const suggesting = ref(false)
 const suggestions = computed(() => {
   const q = (form.value.name || '').toLowerCase().trim()
@@ -1100,7 +1123,7 @@ async function loadFormOptions() {
 onMounted(async () => {
   const list = load()
   loadFormOptions()
-  if (await list && (androidPreview || route.query.edit) && !pageRequest.signal.aborted) {
+  if (await list && !showForm.value && (androidPreview || route.query.edit) && !pageRequest.signal.aborted) {
     const target = subs.value.find(s => s.id === Number(route.query.edit || route.query.renew || route.query.delete))
     if (target && route.query.edit) {
       if (!androidPreview || consumeEditRequest(router.options.history, route.fullPath)) openEdit(target)
@@ -1128,7 +1151,7 @@ onMounted(async () => {
 .search { position: relative; flex: 1; min-width: 180px; max-width: 360px; margin: 0; }
 .search .i { position: absolute; left: 11px; top: 50%; transform: translateY(-50%); color: var(--text-faint); pointer-events: none; }
 .search input { padding-left: 34px; min-height: 38px; }
-.tb-right { display: flex; gap: 8px; margin-left: auto; }
+.tb-right { display: flex; flex-wrap: wrap; gap: 8px; margin-left: auto; }
 .tb-right label.btn { margin: 0; color: var(--text); }
 .drag-hint { display: flex; align-items: center; gap: 6px; font-size: 12.5px; margin: 10px 0 18px; }
 .drag-hint .i { width: 14px; height: 14px; }
@@ -1141,7 +1164,7 @@ onMounted(async () => {
   border-radius: var(--radius); box-shadow: var(--shadow-lg); }
 .bulk-n { font-weight: 650; font-size: 14px; padding: 0 4px; }
 .bulk-sep { flex: 1; }
-.bulk-cat { width: auto; min-height: 32px; padding: 4px 10px; font-size: 13px; }
+.bulk-cat { width: auto; max-width: 100%; min-height: 32px; padding: 4px 10px; font-size: 13px; }
 .sub-card.picked { border-color: var(--primary); box-shadow: 0 0 0 3px var(--primary-soft), var(--shadow); }
 .sc-check { flex-shrink: 0; width: 20px; height: 20px; margin: 0; cursor: pointer; }
 
@@ -1152,12 +1175,13 @@ onMounted(async () => {
 .cat-head { display: flex; align-items: center; gap: 9px; margin-bottom: 12px; cursor: grab; }
 .cat-head .grip { width: 16px; height: 16px; display: inline-flex; color: var(--text-faint); }
 .cat-ico { font-size: 18px; line-height: 1; }
+.cat-ico, .cat-name { min-width: 0; overflow-wrap: anywhere; }
 .cat-name { font-size: 17px; font-weight: 650; margin: 0; letter-spacing: -.01em; }
 .cat-line { flex: 1; height: 1px; background: var(--border); }
 
 /* ---------- 订阅卡 ---------- */
-.sub-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 14px; }
-.sub-card { position: relative; display: flex; flex-direction: column; gap: 12px; padding: 18px 18px 14px;
+.sub-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(320px, 100%), 1fr)); gap: 14px; }
+.sub-card { position: relative; display: flex; flex-direction: column; min-width: 0; gap: 12px; padding: 18px 18px 14px;
   background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow);
   cursor: grab; transition: transform .25s var(--ease-out), box-shadow .25s var(--ease-out), border-color .2s; }
 .sub-card:hover { transform: translateY(-4px); box-shadow: var(--shadow-lg); border-color: var(--border-strong); }
@@ -1175,7 +1199,7 @@ onMounted(async () => {
 .sub-card.is-soon { border-color: color-mix(in srgb, var(--soon-bar) 60%, var(--border)); }
 .sub-card.is-soon:hover { border-color: var(--soon-bar); }
 
-.sc-head { display: flex; align-items: center; gap: 12px; }
+.sc-head { display: flex; align-items: center; min-width: 0; gap: 12px; }
 .sc-title { flex: 1; min-width: 0; }
 .sc-name { font-weight: 650; font-size: 16.5px; letter-spacing: -.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sc-plan { font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -1185,17 +1209,17 @@ onMounted(async () => {
   background: var(--surface-2); color: var(--text); overflow-wrap: anywhere; }
 .is-late .sc-remark { background: color-mix(in srgb, var(--surface) 70%, transparent); }
 
-.sc-money { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; }
+.sc-money { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; overflow-wrap: anywhere; }
 .sc-money .amt { font-size: 26px; font-weight: 650; letter-spacing: -.025em; }
 .sc-money .cur { font-size: 14px; font-weight: 550; color: var(--text-soft); }
 .sc-money .cycle { font-size: 14px; color: var(--text-soft); }
 
 .sc-count { display: flex; flex-direction: column; gap: 6px; }
-.sc-count-t { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; font-size: 13px; }
+.sc-count-t { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 4px 10px; font-size: 13px; }
 .sc-count .left { font-weight: 650; font-size: 14px; color: var(--ok); }
 .sc-count .left.soon { color: var(--soon); }
 .sc-count .left.late { color: var(--late); }
-.sc-count .date { white-space: nowrap; }
+.sc-count .date { margin-left: auto; text-align: right; }
 .sc-count .life { height: 7px; }
 
 .sc-facts { margin: 0; display: flex; flex-direction: column; gap: 5px; font-size: 13px; }
@@ -1207,7 +1231,7 @@ onMounted(async () => {
 .yn { width: 15px; height: 15px; color: var(--text-faint); vertical-align: middle; }
 .yn.on { color: var(--ok); }
 
-.sc-acts { display: flex; gap: 8px; margin-top: auto; padding-top: 12px; border-top: 1px solid var(--border); }
+.sc-acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: auto; padding-top: 12px; border-top: 1px solid var(--border); }
 .sc-acts .btn:not(.icon) { flex: 1; }
 .is-late .sc-acts { border-top-color: color-mix(in srgb, var(--late) 20%, var(--border)); }
 .is-late .renew { background: var(--late); color: #fff; }
@@ -1267,11 +1291,11 @@ onMounted(async () => {
 
 @media (max-width: 720px) {
   .search { max-width: none; order: 3; flex-basis: 100%; }
-  .tb-right { margin-left: auto; flex-wrap: wrap; justify-content: flex-end; }
+  .tb-right { justify-content: flex-end; }
   .drag-hint:not(.mode-hint) { display: none; }
   .bulk-bar { bottom: calc(84px + env(safe-area-inset-bottom)); }
   .toolbar { margin-bottom: 20px; }
-  .sub-grid { grid-template-columns: 1fr; gap: 12px; }
+  .sub-grid { grid-template-columns: minmax(0, 1fr); gap: 12px; }
   .sub-card { padding: 16px 16px 12px; }
   .sub-card:hover { transform: none; }
   .sc-money .amt { font-size: 23px; }

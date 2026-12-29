@@ -3,7 +3,7 @@
     <header class="page-head">
       <div>
         <h1>{{ t('dashboard.greeting', { name: auth.user?.username || '' }) }}</h1>
-        <p class="lede" v-if="!loading">
+        <p class="lede" v-if="subscriptions.data">
           <span v-if="lateList.length" class="sum late">{{ t('dashboard.summaryLate', { n: lateList.length }) }}</span>
           <span v-if="soonCount" class="sum soon">{{ t('dashboard.summarySoon', { n: soonCount }) }}</span>
           <span v-if="!lateList.length && !soonCount" class="sum ok">{{ t('dashboard.summaryClear') }}</span>
@@ -15,7 +15,11 @@
     <div v-if="loading" class="card skeleton" aria-busy="true"></div>
     <template v-else>
       <!-- 签名区：未来 30 天续费时间轴 -->
-      <MobileTimeline v-if="androidPreview" :subscriptions="allSubs" />
+      <section v-if="!subscriptions.data" class="card">
+        <h3>{{ t('nav.subscriptions') }}</h3>
+        <LoadState :resource="subscriptions" />
+      </section>
+      <MobileTimeline v-else-if="androidPreview" :subscriptions="allSubs" />
       <section v-else class="card horizon" :aria-label="t('dashboard.nextDays', { n: horizon })">
         <div class="hz-head">
           <h3>{{ t('dashboard.nextDays', { n: horizon }) }}</h3>
@@ -55,19 +59,27 @@
 
       <!-- 支出概况：一条横向读数，而非四张同质卡片 -->
       <section class="card figures">
-        <div v-for="fig in spendFigures" :key="fig.label" class="fig">
-          <span class="fig-l">{{ fig.label }}</span>
-          <span class="fig-v num"><span class="fig-currency">{{ fig.currency }}</span> <span>{{ fig.amount }}</span></span>
+        <template v-if="data">
+          <div v-for="fig in spendFigures" :key="fig.label" class="fig">
+            <span class="fig-l">{{ fig.label }}</span>
+            <span class="fig-v num"><span class="fig-currency">{{ fig.currency }}</span> <span>{{ fig.amount }}</span></span>
+          </div>
+          <div class="fig">
+            <span class="fig-l">{{ t('dashboard.active') }}</span>
+            <span class="fig-v num">{{ data.active_count }}</span>
+          </div>
+        </template>
+        <div v-else class="fig summary-state">
+          <span class="fig-l">{{ t('dashboard.monthSpend') }} · {{ t('dashboard.yearSpend') }} · {{ t('dashboard.active') }}</span>
+          <LoadState :resource="summary" />
         </div>
-        <div class="fig">
-          <span class="fig-l">{{ t('dashboard.active') }}</span>
-          <span class="fig-v num">{{ data.active_count }}</span>
-        </div>
-        <div class="fig" :class="{ alarm: expiredCount > 0 }">
+        <div class="fig" :class="{ alarm: expired.data > 0 }">
           <span class="fig-l">{{ t('dashboard.overdue') }}</span>
-          <span class="fig-v num">{{ expiredCount }}</span>
+          <LoadState :resource="expired">
+            <span class="fig-v num">{{ expired.data }}</span>
+          </LoadState>
         </div>
-        <div v-if="data.monthly_budget" class="budget">
+        <div v-if="data?.monthly_budget" class="budget">
           <div class="bd-h">
             <span class="fig-l">{{ t('dashboard.budgetOf') }}</span>
             <span class="num" :class="{ over: overBudget }"><template v-if="androidPreview"><span class="app-nowrap">{{ money(data.month_spend) }}</span> / <span class="app-nowrap">{{ money(data.monthly_budget) }}</span></template><template v-else>{{ money(data.month_spend) }} / {{ money(data.monthly_budget) }}</template></span>
@@ -88,8 +100,10 @@
             <h3>{{ t('dashboard.upcoming') }}</h3>
             <router-link to="/subscriptions" class="more">{{ t('dashboard.viewAll') }}<span v-html="icon('chevron')"></span></router-link>
           </div>
-          <div v-if="!upcoming.length" class="empty sm"><span v-html="icon('check')"></span><p>{{ t('dashboard.none') }}</p></div>
-          <ul class="due-list">
+          <LoadState v-if="!data" :resource="summary" />
+          <LoadState v-else-if="!upcoming.length && !subscriptions.data" :resource="subscriptions" />
+          <div v-else-if="!upcoming.length" class="empty sm"><span v-html="icon('check')"></span><p>{{ t('dashboard.none') }}</p></div>
+          <ul v-else class="due-list">
             <li v-for="(s, i) in upcoming" :key="s.id">
               <router-link :to="editLink(s)" class="due" :class="'is-' + statusOf(s)" :title="rowTitle(s)">
                 <SubIcon :icon="s.icon" :name="s.name" :size="34" />
@@ -115,7 +129,8 @@
             <h3>{{ t('dashboard.byCategory') }}</h3>
             <router-link to="/reports" class="more">{{ t('nav.reports') }}<span v-html="icon('chevron')"></span></router-link>
           </div>
-          <div v-if="breakdown.length" class="donut-wrap">
+          <LoadState v-if="!breakdown" :resource="insights" />
+          <div v-else-if="breakdown.length" class="donut-wrap">
             <div v-if="!androidPreview || breakdown.length <= 4" class="donut" :style="donutStyle" role="img"
                  :aria-label="`${t('dashboard.byCategory')} · ${breakdown.length} ${categoryLabel}`">
               <div class="donut-hole">
@@ -137,9 +152,10 @@
       </div>
 
       <!-- 分类总览：全部订阅，按到期排序 -->
-      <section class="card" v-if="catGroups.length">
+      <section class="card" v-if="subscriptions.data && (!categories.data || catGroups.length)">
         <h3>{{ t('dashboard.catOverview') }}</h3>
-        <div class="cat-cols">
+        <LoadState v-if="!categories.data" :resource="categories" />
+        <div v-else class="cat-cols">
           <div v-for="g in catGroups" :key="g.key" class="cat-col">
             <div class="cc-head">
               <span class="cc-name"><span class="cc-ico" v-if="g.icon"><span v-if="androidPreview && categoryIconName(g.icon)" class="category-bitmap" v-html="icon(categoryIconName(g.icon))"></span><template v-else>{{ g.icon }}</template></span>{{ g.name }}</span>
@@ -160,7 +176,7 @@
       </section>
 
       <!-- 最近添加 -->
-      <section class="card" v-if="data.recent.length">
+      <section class="card" v-if="data?.recent.length">
         <h3>{{ t('dashboard.recent') }}</h3>
         <div class="recent">
           <div v-for="s in data.recent" :key="s.id" class="rc">
@@ -177,7 +193,7 @@
 </template>
 
 <script setup>
-import { computed, inject, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { computed, inject, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import api from '../api'
 import { useAuth } from '../stores/auth'
@@ -187,18 +203,24 @@ import { upcomingRenewals } from '../android-preview/renewal-desk.js'
 import MobileTimeline from '../android-preview/MobileTimeline.vue'
 import { daysLeft, elapsed, lifeBar, statusOf } from '../lifeline'
 import SubIcon from '../components/SubIcon.vue'
+import LoadState from '../components/LoadState.vue'
+import { useResource } from '../load-resource.js'
 
 const { t, locale } = useI18n()
 const auth = useAuth()
 const androidPreview = inject('preview', null)
 const previewRevision = inject('previewRevision', null)
 const renewalCount = computed(() => { if (previewRevision) previewRevision.value; return androidPreview ? upcomingRenewals(androidPreview.state.subscriptions, 30).length : 0 })
-const loading = ref(true)
-const data = ref({ upcoming: [], recent: [] })
-const breakdown = ref([])
-const expiredCount = ref(0)
-const allSubs = ref([])
-const cats = ref([])
+const summary = useResource(async () => (await api.get('/api/dashboard')).data)
+const insights = useResource(async () => (await api.get('/api/reports/insights')).data.breakdown)
+const expired = useResource(async () => (await api.get('/api/reports/expired')).data.length)
+const subscriptions = useResource(async () => (await api.get('/api/subscriptions', { params: { active: true } })).data)
+const categories = useResource(async () => (await api.get('/api/categories')).data)
+const sections = [summary, insights, expired, subscriptions, categories]
+const loading = computed(() => sections.every(section => section.loading))
+const data = computed(() => summary.data)
+const breakdown = computed(() => insights.data)
+const allSubs = computed(() => subscriptions.data || [])
 
 const overBudget = computed(() => data.value.monthly_budget && data.value.month_spend > data.value.monthly_budget)
 const budgetPct = computed(() => {
@@ -321,7 +343,7 @@ const catGroups = computed(() => {
     return 0
   })
   return order.map((key) => {
-    const c = cats.value.find((x) => String(x.id) === key)
+    const c = categories.data.find((x) => String(x.id) === key)
     // 按到期时间排序：越早到期越靠前；一次性买断/无到期日排最后
     const items = byCat[key].slice().sort((a, b) => {
       const da = daysLeft(a)
@@ -358,22 +380,10 @@ const donutStyle = computed(() => {
   return { background: `conic-gradient(${stops.join(',')})` }
 })
 
-onMounted(async () => {
+watch(trackEl, measure, { flush: 'post' })
+onMounted(() => {
   window.addEventListener('resize', measure)
-  const [d, ins, exp, subs, c] = await Promise.all([
-    api.get('/api/dashboard'),
-    api.get('/api/reports/insights').catch(() => ({ data: { breakdown: [] } })),
-    api.get('/api/reports/expired').catch(() => ({ data: [] })),
-    api.get('/api/subscriptions', { params: { active: true } }).catch(() => ({ data: [] })),
-    api.get('/api/categories').catch(() => ({ data: [] }))
-  ])
-  data.value = d.data
-  breakdown.value = ins.data.breakdown || []
-  expiredCount.value = (exp.data || []).length
-  allSubs.value = subs.data || []
-  cats.value = c.data || []
-  loading.value = false
-  nextTick(measure)
+  sections.forEach(section => section.load())
 })
 onBeforeUnmount(() => window.removeEventListener('resize', measure))
 </script>
@@ -427,6 +437,7 @@ onBeforeUnmount(() => window.removeEventListener('resize', measure))
 /* ---------- 读数条 ---------- */
 .figures { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0; padding: 0; }
 .fig { padding: 18px 20px; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.summary-state { grid-column: 1 / -2; }
 .fig + .fig { border-left: 1px solid var(--border); }
 .fig-l { font-size: 13px; color: var(--text-soft); }
 .fig-v { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 6px; overflow-wrap: anywhere;

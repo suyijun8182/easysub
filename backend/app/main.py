@@ -4,7 +4,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
@@ -123,15 +123,24 @@ os.makedirs(os.path.join("data", "icons"), exist_ok=True)
 app.mount("/static/icons", IconStaticFiles(directory=os.path.join("data", "icons")), name="icons")
 
 # 前端构建产物（若存在则托管，实现单服务部署 + SPA history 路由兜底）
+class AssetStaticFiles(StaticFiles):
+    async def get_response(self, path, scope):
+        response = await super().get_response(path, scope)
+        if 200 <= response.status_code < 300 or response.status_code == 304:
+            response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+        return response
+
+
 _frontend_dist = os.path.join("frontend_dist")
 if os.path.isdir(_frontend_dist):
     dist_root = os.path.realpath(_frontend_dist)
+    _spa = StaticFiles(directory=dist_root)
     _assets = os.path.join(_frontend_dist, "assets")
     if os.path.isdir(_assets):
-        app.mount("/assets", StaticFiles(directory=_assets), name="assets")
+        app.mount("/assets", AssetStaticFiles(directory=_assets), name="assets")
 
     @app.get("/{full_path:path}")
-    async def spa_fallback(full_path: str):
+    async def spa_fallback(full_path: str, request: Request):
         if full_path.startswith("api/"):
             raise HTTPException(404, "API endpoint not found")
         candidate = os.path.realpath(os.path.join(dist_root, full_path))
@@ -139,6 +148,8 @@ if os.path.isdir(_frontend_dist):
             contained = os.path.commonpath([dist_root, candidate]) == dist_root
         except ValueError:  # Windows paths on different drives have no common root.
             contained = False
-        if contained and os.path.isfile(candidate):
-            return FileResponse(candidate)
-        return FileResponse(os.path.join(dist_root, "index.html"))
+        path = full_path if contained and os.path.isfile(candidate) else "index.html"
+        # 让 StaticFiles 处理 ETag / 304，未改动的外壳只需重新验证。
+        response = await _spa.get_response(path, request.scope)
+        response.headers["Cache-Control"] = "no-cache"
+        return response

@@ -68,7 +68,7 @@ const zh = {
     title: '此面板加载失败',
     tip: '页面其余部分不受影响，可以继续使用。这通常是某个新功能的显示问题，把下面这行错误连同当前界面语言反馈给作者即可：'
   },
-  notify: { title: '通知中心', runScan: '立即扫描提醒', empty: '暂无通知记录', sent: '已发送', failed: '失败', daysBefore: '提前天数' },
+  notify: { title: '通知中心', runScan: '立即扫描提醒', scanning: '正在扫描…', scanDone: '扫描完成', scanFailed: '扫描失败，请重试', scanPartial: '扫描完成，部分提醒发送失败', empty: '暂无通知记录', sent: '已发送', failed: '失败', daysBefore: '提前天数' },
   rtlog: { title: '实时日志', live: '实时', paused: '已暂停', action: '操作', user: '用户', detail: '详情', time: '时间', empty: '暂无日志', auto: '自动刷新' },
   account: { title: '账号与密码', username: '用户名', email: '邮箱', saveAccount: '保存账号', changePwd: '修改密码', oldPwd: '原密码', newPwd: '新密码', pwdOk: '密码已修改', accountOk: '账号已更新' },
   sys: { title: '系统信息', version: '版本', dbStatus: '数据库', configured: '已连接', serverTime: '服务器时间', timezone: '时区', scanTime: '提醒扫描时间', yourSubs: '我的订阅', totalUsers: '用户总数', totalSubs: '订阅总数' },
@@ -76,8 +76,13 @@ const zh = {
     title: '用户管理', username: '用户名', email: '邮箱', role: '角色', admin: '管理员', user: '普通用户',
     status: '状态', active: '正常', disabled: '已禁用', subs: '订阅数', created: '注册时间',
     createUser: '新建用户', password: '密码', makeAdmin: '设为管理员', revokeAdmin: '取消管理员',
-    enable: '启用', disable: '禁用', resetPwd: '重置密码', resetPwdPrompt: '输入新密码：',
-    confirmDelete: '确认删除该用户及其全部数据？', create: '创建', cancel: '取消',
+    enable: '启用', disable: '禁用', resetPwd: '重置密码', deleteUser: '删除用户', create: '创建', cancel: '取消',
+    makeAdminHint: '「{name}」将能管理其他用户并更改系统设置。确认授予管理员权限？',
+    revokeAdminHint: '「{name}」将失去管理用户和系统设置的权限。确认取消管理员权限？',
+    disableHint: '禁用后，「{name}」将无法登录，直到账号重新启用。确认禁用？',
+    deleteUserHint: '确认永久删除「{name}」的账号及其全部数据？此操作无法撤销。',
+    resetPwdHint: '重置后，「{name}」的旧密码将失效，需要使用新密码重新登录。',
+    shortPassword: '密码至少需要 6 个字符。', actionFailed: '操作失败，请重试。',
     approved: '已通过', pending: '待审核', approve: '通过审核', emailUnverified: '邮箱未验证',
     pendingTab: '待审核 ({n})', allTab: '全部用户', noPending: '没有待审核的用户'
   },
@@ -143,11 +148,12 @@ const zh = {
     title: '报表分析', overview: '总览', insights: '支出洞察', categoryDetail: '分类明细', recentPayments: '近期付款',
     ranking: '支出排行', oneTime: '永久购买', upcoming: '即将续费', expired: '已过期',
     category: '分类', monthly: '月支出', percent: '占比', total: '月支出合计', empty: '暂无数据',
-    exportCsv: '导出 CSV', monthlyTotal: '每月合计', yearlyTotal: '每年合计', byCategory: '分类支出占比', spendTrend: '支出概览',
+    exportCsv: '导出 CSV', exportFailed: 'CSV 导出失败，请重试', monthlyTotal: '每月合计', yearlyTotal: '每年合计', byCategory: '分类支出占比', spendTrend: '支出概览',
     recurringSubs: '循环订阅', permanentBuy: '永久购买', count: '数量', amount: '金额', date: '日期', type: '类型',
     permanentTotal: '永久购买总额', recurringMonthly: '循环订阅月支出', noData: '暂无可视化数据'
   },
   settings: { themeAuto: '跟随系统',
+    actionFailed: '操作失败，请重试。', copyFailed: '复制失败，请手动复制上方链接。',
     title: '设置', language: '语言', theme: '主题', baseCurrency: '基准货币', telegram: 'Telegram 通知',
     tgEnabled: '启用 Telegram 通知', botToken: 'Bot Token', adminId: 'Admin ID',
     apiBase: 'TG API 反代（可选）', proxy: 'HTTP 代理（可选）',
@@ -200,7 +206,7 @@ const zh = {
     howto: '升级方式（数据不丢，自动迁移）：', view: '查看更新内容', banner: '发现新版本 v{v}，前往设置查看升级方式',
     backupTip: '升级前建议先在「数据备份」导出一份。'
   },
-  common: { loading: '加载中...', retry: '重试', save: '保存', actions: '操作', status: '状态', date: '日期', confirm: '确认', cancel: '取消', close: '关闭' }
+  common: { loading: '加载中...', loadFailed: '加载失败', unsaved: '有未保存的修改，确认放弃？', retry: '重试', save: '保存', actions: '操作', status: '状态', date: '日期', confirm: '确认', cancel: '取消', close: '关闭' }
 }
 
 const en = {
@@ -270,7 +276,7 @@ const en = {
     title: 'This panel failed to load',
     tip: 'The rest of the page still works. This is usually a display bug in a new feature — please send the error below, plus your current UI language, to the author:'
   },
-  notify: { title: 'Notification Center', runScan: 'Run scan now', empty: 'No notifications yet', sent: 'Sent', failed: 'Failed', daysBefore: 'Days before' },
+  notify: { title: 'Notification Center', runScan: 'Run scan now', scanning: 'Scanning…', scanDone: 'Scan complete', scanFailed: 'Scan failed. Please try again.', scanPartial: 'Scan complete. Some reminders could not be sent.', empty: 'No notifications yet', sent: 'Sent', failed: 'Failed', daysBefore: 'Days before' },
   rtlog: { title: 'Live Logs', live: 'Live', paused: 'Paused', action: 'Action', user: 'User', detail: 'Detail', time: 'Time', empty: 'No logs', auto: 'Auto refresh' },
   account: { title: 'Account & Password', username: 'Username', email: 'Email', saveAccount: 'Save account', changePwd: 'Change password', oldPwd: 'Old password', newPwd: 'New password', pwdOk: 'Password changed', accountOk: 'Account updated' },
   sys: { title: 'System Info', version: 'Version', dbStatus: 'Database', configured: 'Connected', serverTime: 'Server time', timezone: 'Timezone', scanTime: 'Scan time', yourSubs: 'My subscriptions', totalUsers: 'Total users', totalSubs: 'Total subscriptions' },
@@ -278,8 +284,13 @@ const en = {
     title: 'User Management', username: 'Username', email: 'Email', role: 'Role', admin: 'Admin', user: 'User',
     status: 'Status', active: 'Active', disabled: 'Disabled', subs: 'Subs', created: 'Created',
     createUser: 'New user', password: 'Password', makeAdmin: 'Make admin', revokeAdmin: 'Revoke admin',
-    enable: 'Enable', disable: 'Disable', resetPwd: 'Reset password', resetPwdPrompt: 'New password:',
-    confirmDelete: 'Delete this user and all their data?', create: 'Create', cancel: 'Cancel',
+    enable: 'Enable', disable: 'Disable', resetPwd: 'Reset password', deleteUser: 'Delete user', create: 'Create', cancel: 'Cancel',
+    makeAdminHint: 'Make “{name}” an admin? They will be able to manage other users and change system settings.',
+    revokeAdminHint: 'Revoke admin rights for “{name}”? They will lose access to user management and system settings.',
+    disableHint: 'Disable “{name}”? They will be unable to sign in until you re-enable the account.',
+    deleteUserHint: 'Permanently delete the account “{name}” and all its data? You cannot undo this action.',
+    resetPwdHint: 'The old password for “{name}” will stop working. They will need to sign in again with the new one.',
+    shortPassword: 'Enter at least 6 characters.', actionFailed: 'The action failed. Please try again.',
     approved: 'Approved', pending: 'Pending', approve: 'Approve', emailUnverified: 'Email not verified',
     pendingTab: 'Pending ({n})', allTab: 'All users', noPending: 'No users awaiting approval'
   },
@@ -345,11 +356,12 @@ const en = {
     title: 'Reports', overview: 'Overview', insights: 'Insights', categoryDetail: 'Category detail', recentPayments: 'Recent payments',
     ranking: 'Ranking', oneTime: 'Permanent', upcoming: 'Upcoming', expired: 'Expired',
     category: 'Category', monthly: 'Monthly', percent: 'Share', total: 'Monthly total', empty: 'No data',
-    exportCsv: 'Export CSV', monthlyTotal: 'Monthly total', yearlyTotal: 'Yearly total', byCategory: 'Spend by category', spendTrend: 'Spend overview',
+    exportCsv: 'Export CSV', exportFailed: 'CSV export failed. Please try again.', monthlyTotal: 'Monthly total', yearlyTotal: 'Yearly total', byCategory: 'Spend by category', spendTrend: 'Spend overview',
     recurringSubs: 'Recurring', permanentBuy: 'Permanent', count: 'Count', amount: 'Amount', date: 'Date', type: 'Type',
     permanentTotal: 'Permanent total', recurringMonthly: 'Recurring monthly', noData: 'No chart data'
   },
   settings: { themeAuto: 'Auto',
+    actionFailed: 'Action failed. Please try again.', copyFailed: 'Copy failed. Please copy the link above manually.',
     title: 'Settings', language: 'Language', theme: 'Theme', baseCurrency: 'Base currency', telegram: 'Telegram',
     tgEnabled: 'Enable Telegram notifications', botToken: 'Bot Token', adminId: 'Admin ID',
     apiBase: 'TG API proxy (optional)', proxy: 'HTTP proxy (optional)',
@@ -402,7 +414,7 @@ const en = {
     howto: 'How to upgrade (data preserved, auto-migrated):', view: 'View changes', banner: 'New version v{v} available — see Settings to upgrade',
     backupTip: 'Export a backup from Data backup before upgrading.'
   },
-  common: { loading: 'Loading...', retry: 'Retry', save: 'Save', actions: 'Actions', status: 'Status', date: 'Date', confirm: 'Confirm', cancel: 'Cancel', close: 'Close' }
+  common: { loading: 'Loading...', loadFailed: 'Failed to load', unsaved: 'Discard your unsaved changes?', retry: 'Retry', save: 'Save', actions: 'Actions', status: 'Status', date: 'Date', confirm: 'Confirm', cancel: 'Cancel', close: 'Close' }
 }
 
 const ru = {
@@ -472,7 +484,7 @@ const ru = {
     title: 'Не удалось загрузить эту панель',
     tip: 'Остальная часть страницы работает. Обычно это ошибка отображения новой функции — пришлите автору текст ошибки ниже и текущий язык интерфейса:'
   },
-  notify: { title: 'Центр уведомлений', runScan: 'Запустить проверку', empty: 'Нет уведомлений', sent: 'Отправлено', failed: 'Ошибка', daysBefore: 'За дней' },
+  notify: { title: 'Центр уведомлений', runScan: 'Запустить проверку', scanning: 'Идёт проверка…', scanDone: 'Проверка завершена', scanFailed: 'Ошибка проверки. Попробуйте ещё раз.', scanPartial: 'Проверка завершена. Не удалось отправить часть напоминаний.', empty: 'Нет уведомлений', sent: 'Отправлено', failed: 'Ошибка', daysBefore: 'За дней' },
   rtlog: { title: 'Логи в реальном времени', live: 'Онлайн', paused: 'Пауза', action: 'Действие', user: 'Польз.', detail: 'Детали', time: 'Время', empty: 'Нет логов', auto: 'Автообновление' },
   account: { title: 'Аккаунт и пароль', username: 'Логин', email: 'Эл. почта', saveAccount: 'Сохранить', changePwd: 'Сменить пароль', oldPwd: 'Старый пароль', newPwd: 'Новый пароль', pwdOk: 'Пароль изменён', accountOk: 'Аккаунт обновлён' },
   sys: { title: 'О системе', version: 'Версия', dbStatus: 'База данных', configured: 'Подключено', serverTime: 'Время сервера', timezone: 'Часовой пояс', scanTime: 'Время проверки', yourSubs: 'Мои подписки', totalUsers: 'Всего польз.', totalSubs: 'Всего подписок' },
@@ -480,8 +492,13 @@ const ru = {
     title: 'Пользователи', username: 'Логин', email: 'Эл. почта', role: 'Роль', admin: 'Админ', user: 'Пользователь',
     status: 'Статус', active: 'Активен', disabled: 'Отключён', subs: 'Подписки', created: 'Создан',
     createUser: 'Новый', password: 'Пароль', makeAdmin: 'Сделать админом', revokeAdmin: 'Снять админа',
-    enable: 'Включить', disable: 'Отключить', resetPwd: 'Сбросить пароль', resetPwdPrompt: 'Новый пароль:',
-    confirmDelete: 'Удалить пользователя и все его данные?', create: 'Создать', cancel: 'Отмена',
+    enable: 'Включить', disable: 'Отключить', resetPwd: 'Сбросить пароль', deleteUser: 'Удалить пользователя', create: 'Создать', cancel: 'Отмена',
+    makeAdminHint: 'Назначить «{name}» администратором? Пользователь сможет управлять другими пользователями и менять настройки системы.',
+    revokeAdminHint: 'Отозвать у «{name}» права администратора? Пользователь потеряет доступ к управлению пользователями и настройкам системы.',
+    disableHint: 'Отключить учётную запись «{name}»? Вход будет невозможен до повторного включения.',
+    deleteUserHint: 'Удалить учётную запись «{name}» и все её данные навсегда? Это действие нельзя отменить.',
+    resetPwdHint: 'Старый пароль «{name}» перестанет действовать. Потребуется войти заново с новым паролем.',
+    shortPassword: 'Введите не менее 6 символов.', actionFailed: 'Не удалось выполнить действие. Повторите попытку.',
     approved: 'Одобрен', pending: 'Ожидает', approve: 'Одобрить', emailUnverified: 'Почта не подтверждена',
     pendingTab: 'Ожидают ({n})', allTab: 'Все', noPending: 'Нет ожидающих одобрения'
   },
@@ -547,11 +564,12 @@ const ru = {
     title: 'Отчёты', overview: 'Обзор', insights: 'Аналитика', categoryDetail: 'По категориям', recentPayments: 'Платежи',
     ranking: 'Рейтинг', oneTime: 'Покупки', upcoming: 'Скоро', expired: 'Истёкшие',
     category: 'Категория', monthly: 'В месяц', percent: 'Доля', total: 'Итого в месяц', empty: 'Нет данных',
-    exportCsv: 'Экспорт CSV', monthlyTotal: 'Итого в месяц', yearlyTotal: 'Итого в год', byCategory: 'Расходы по категориям', spendTrend: 'Обзор расходов',
+    exportCsv: 'Экспорт CSV', exportFailed: 'Не удалось экспортировать CSV. Попробуйте ещё раз.', monthlyTotal: 'Итого в месяц', yearlyTotal: 'Итого в год', byCategory: 'Расходы по категориям', spendTrend: 'Обзор расходов',
     recurringSubs: 'Регулярные', permanentBuy: 'Покупки', count: 'Кол-во', amount: 'Сумма', date: 'Дата', type: 'Тип',
     permanentTotal: 'Сумма покупок', recurringMonthly: 'Регулярные в месяц', noData: 'Нет данных для графика'
   },
   settings: { themeAuto: 'Авто',
+    actionFailed: 'Не удалось выполнить действие. Повторите попытку.', copyFailed: 'Не удалось скопировать ссылку. Скопируйте её вручную из поля выше.',
     title: 'Настройки', language: 'Язык', theme: 'Тема', baseCurrency: 'Базовая валюта', telegram: 'Telegram',
     tgEnabled: 'Включить уведомления Telegram', botToken: 'Bot Token', adminId: 'Admin ID',
     apiBase: 'Прокси TG API (опц.)', proxy: 'HTTP прокси (опц.)',
@@ -604,7 +622,7 @@ const ru = {
     howto: 'Как обновить (данные сохраняются, авто-миграция):', view: 'Что нового', banner: 'Доступна версия v{v} — см. Настройки',
     backupTip: 'Перед обновлением сделайте резервную копию.'
   },
-  common: { loading: 'Загрузка...', retry: 'Повторить', save: 'Сохранить', actions: 'Действия', status: 'Статус', date: 'Дата', confirm: 'Подтвердить', cancel: 'Отмена', close: 'Закрыть' }
+  common: { loading: 'Загрузка...', loadFailed: 'Ошибка загрузки', unsaved: 'Отменить несохранённые изменения?', retry: 'Повторить', save: 'Сохранить', actions: 'Действия', status: 'Статус', date: 'Дата', confirm: 'Подтвердить', cancel: 'Отмена', close: 'Закрыть' }
 }
 
 export default createI18n({

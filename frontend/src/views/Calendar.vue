@@ -16,7 +16,10 @@
       </div>
     </div>
 
-    <div class="card cal-card">
+    <div v-if="subscriptions.loading || subscriptions.failed" class="card">
+      <LoadState :resource="subscriptions" />
+    </div>
+    <div v-else class="card cal-card">
       <div class="cal">
         <div v-for="(d, i) in dows" :key="d" class="dow" :class="{ wknd: i === 0 || i === 6 }">{{ d }}</div>
         <button v-for="(cell, i) in cells" :key="cell.key" class="cell" type="button"
@@ -40,7 +43,7 @@
       </div>
     </div>
 
-    <div class="card agenda" :class="{ pinned: selected }">
+    <div v-if="subscriptions.data" class="card agenda" :class="{ pinned: selected }">
       <div class="ag-head">
         <h3>{{ agendaTitle }}</h3>
         <button v-if="selected" class="btn ghost sm icon" type="button" :aria-label="t('common.close')" @click="selected = null">
@@ -80,13 +83,18 @@ import api from '../api'
 import { icon } from '../icons'
 import { daysLeft, statusOf } from '../lifeline'
 import SubIcon from '../components/SubIcon.vue'
+import LoadState from '../components/LoadState.vue'
+import { useResource } from '../load-resource.js'
 
 const { t, locale } = useI18n()
 const androidPreview = inject('preview', null)
 const now = new Date()
 const year = ref(now.getFullYear())
 const month = ref(now.getMonth())
-const subs = ref([])
+const subscriptions = useResource(async () => {
+  const { data } = await api.get('/api/subscriptions', { params: { billing_type: 'recurring', active: true } })
+  return data
+})
 const selected = ref(null)   // 选中的日期 YYYY-MM-DD；为空时列表显示整月
 
 const loc = computed(() => (locale.value === 'zh' ? 'zh-CN' : locale.value))
@@ -126,7 +134,7 @@ function goToday() {
 
 // 按本地日期字符串比较，避免 new Date('YYYY-MM-DD') 的 UTC 偏移
 function eventsOn(k) {
-  return subs.value.filter((s) => s.next_renewal_date && s.show_in_calendar !== false && dueKey(s) === k)
+  return subscriptions.data.filter((s) => s.next_renewal_date && s.show_in_calendar !== false && dueKey(s) === k)
 }
 
 const cells = computed(() => {
@@ -154,7 +162,7 @@ function select(cell, force = false) {
 
 const monthEvents = computed(() => {
   const prefix = `${year.value}-${pad(month.value + 1)}-`
-  return subs.value
+  return subscriptions.data
     .filter((s) => s.next_renewal_date && s.show_in_calendar !== false && dueKey(s).startsWith(prefix))
     .sort((a, b) => dueKey(a).localeCompare(dueKey(b)))
 })
@@ -174,10 +182,7 @@ function leftText(s) {
   return t('dashboard.daysLeft', { n: d })
 }
 
-onMounted(async () => {
-  const { data } = await api.get('/api/subscriptions', { params: { billing_type: 'recurring', active: true } })
-  subs.value = data
-})
+onMounted(subscriptions.load)
 </script>
 
 <style scoped>

@@ -50,18 +50,28 @@ function onKey(e) {
   const first = list[0]
   const last = list[list.length - 1]
   const cur = document.activeElement
-  if (e.shiftKey && (cur === first || cur === box.value)) { e.preventDefault(); last.focus() }
+  if (!box.value.contains(cur)) { e.preventDefault(); (e.shiftKey ? last : first).focus() }
+  else if (e.shiftKey && (cur === first || cur === box.value)) { e.preventDefault(); last.focus() }
   else if (!e.shiftKey && cur === last) { e.preventDefault(); first.focus() }
+}
+
+// 点击遮罩、或提交时输入框被禁用，焦点会掉到 body 上；这时仍由最上层弹窗响应 Esc / Tab。
+function onStrayKey(e) {
+  if (document.activeElement !== document.body) return
+  const open = document.querySelectorAll('.modal[aria-modal="true"]')
+  if (open[open.length - 1] === box.value) onKey(e)
 }
 
 onMounted(async () => {
   opener = document.activeElement
+  window.addEventListener('keydown', onStrayKey)
   await nextTick()
   // 优先聚焦文本类输入；没有就聚焦弹窗本身，让读屏先读标题
   const field = box.value.querySelector('input:not([type="radio"]):not([type="checkbox"]):not([hidden]), textarea')
   ;(androidPreview ? box.value : field || box.value).focus({ preventScroll: !!androidPreview })
 })
 onBeforeUnmount(() => {
+  window.removeEventListener('keydown', onStrayKey)
   if (opener && document.contains(opener)) opener.focus()
 })
 </script>
