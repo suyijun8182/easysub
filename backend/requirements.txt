@@ -17,4 +17,4 @@ email-validator==2.2.0
 pymysql==1.1.1
 cryptography==50.0.2
 pyotp==2.9.0
-qrcode[pil]==8.0
+qrcode==8.0

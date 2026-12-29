@@ -6,6 +6,7 @@ from datetime import datetime
 
 import pyotp
 import qrcode
+from qrcode.image.svg import SvgPathFillImage
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, EmailStr
 from sqlalchemy import select
@@ -105,17 +106,17 @@ def _step_up(user, payload, require_otp=True):
 
 @router.post("/2fa/setup")
 def twofa_setup(payload: PwdIn, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    """生成新的 TOTP 密钥（尚未启用），返回 otpauth 链接与二维码 PNG（data-uri）。"""
+    """生成新的 TOTP 密钥（尚未启用），返回 otpauth 链接与二维码 SVG（白底，data-uri）。"""
     _step_up(user, payload)
     secret = pyotp.random_base32()
     user.totp_pending_secret = secret
     db.commit()
     issuer = "EasySub"
     uri = pyotp.TOTP(secret).provisioning_uri(name=user.username, issuer_name=issuer)
-    img = qrcode.make(uri)
+    img = qrcode.make(uri, image_factory=SvgPathFillImage)
     buf = io.BytesIO()
-    img.save(buf, format="PNG")
-    qr_data = "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode()
+    img.save(buf)
+    qr_data = "data:image/svg+xml;base64," + base64.b64encode(buf.getvalue()).decode()
     return {"secret": secret, "otpauth_url": uri, "qr": qr_data}
 
 

@@ -110,6 +110,7 @@ class AccountSafetyTests(unittest.TestCase):
             user = db.get(User, 2); user.totp_enabled = True; user.totp_secret = secret; db.commit()
         setup = self.client.post('/api/me/2fa/setup', headers=self.headers, json={'password': 'test-password', 'code': pyotp.TOTP(secret).now()})
         self.assertEqual(setup.status_code, 200, setup.text)
+        self.assertTrue(setup.json()['qr'].startswith('data:image/svg+xml;base64,'))
         with Session(self.engine) as db:
             self.assertTrue(db.get(User, 2).totp_enabled)
             self.assertEqual(db.get(User, 2).totp_secret, secret)
